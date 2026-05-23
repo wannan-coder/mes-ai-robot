@@ -19,7 +19,7 @@ from agents.supervisor import create_supervisor_graph
 from memory.working_memory import WorkingMemory
 from memory.short_term import ShortTermMemory
 from memory.long_term import LongTermMemory
-from mcp.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools
+from mcp.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools, register_external_tools
 from mcp.mcp_client import MCPClient
 from tracing.otel_config import init_tracer, AgentMetrics
 
@@ -55,20 +55,37 @@ async def _connect_external_mcp() -> dict[str, Any] | None:
         mcp_client = MCPClient(command=mcp_command, env=mcp_env)
         await mcp_client.connect()
 
-        from mcp.mcp_server import register_external_tools
         await register_external_tools(mcp_server, mcp_client)
 
         tools = {}
 
         for tool_info in mcp_client.list_tools():
             tool_name = tool_info["name"]
-            tools[tool_name] = lambda **kwargs, name=tool_name: _call_mcp_tool(name, kwargs)
+            tools[tool_name] = _make_tool_wrapper(tool_name)
 
         return tools
     except Exception as e:
         print(f"[WARN] 连接ls-wb-logistics MCP服务器失败: {e}")
-        print("[INFO] 物流查询将使用存根数据，请检查ls-wb-mcp是否安装")
-        return None
+        print("[INFO] 物流查询将使用存根数据")
+
+        # Fallback: 使用 mcp_server 中注册的存根工具
+        tools = {}
+        for tool in mcp_server.list_tools():
+            if tool["category"] == "logistics":
+                tool_name = tool["name"]
+                tools[tool_name] = _make_mcp_server_tool_wrapper(tool_name)
+
+        return tools
+
+
+def _make_mcp_server_tool_wrapper(tool_name: str):
+    """创建 mcp_server 存根工具的包装函数"""
+    async def wrapper(**kwargs) -> Any:
+        result = await mcp_server.call_tool(tool_name, kwargs)
+        if not result.success:
+            raise RuntimeError(result.error)
+        return result.result
+    return wrapper
 
 
 async def _call_mcp_tool(name: str, kwargs: dict) -> Any:
@@ -79,6 +96,13 @@ async def _call_mcp_tool(name: str, kwargs: dict) -> Any:
     if not result["success"]:
         raise RuntimeError(result["error"])
     return result["result"]
+
+
+def _make_tool_wrapper(tool_name: str):
+    """创建工具调用包装函数"""
+    async def wrapper(**kwargs) -> Any:
+        return await _call_mcp_tool(tool_name, kwargs)
+    return wrapper
 
 
 @asynccontextmanager

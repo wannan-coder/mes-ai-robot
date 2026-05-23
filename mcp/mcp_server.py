@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Callable, Awaitable
+from typing import Any, Callable, Awaitable, TYPE_CHECKING
 from datetime import datetime
 
-from mcp.mcp_client import MCPClient
+if TYPE_CHECKING:
+    from mcp.mcp_client import MCPClient
 
 
 @dataclass
@@ -292,7 +293,7 @@ def create_default_tools(server: MCPToolServer) -> MCPToolServer:
 
 async def register_external_tools(
     server: MCPToolServer,
-    mcp_client: MCPClient,
+    mcp_client: "MCPClient",
 ) -> MCPToolServer:
     """
     注册外部MCP服务器的工具作为代理。
@@ -314,7 +315,7 @@ async def register_external_tools(
         tool_description = tool_info.get("description", f"外部工具: {tool_name}")
         tool_schema = tool_info.get("inputSchema", {"type": "object", "properties": {}})
 
-        def make_handler(client: MCPClient, name: str) -> Callable[..., Awaitable[Any]]:
+        def make_handler(client: "MCPClient", name: str) -> Callable[..., Awaitable[Any]]:
             async def handler(**kwargs: Any) -> Any:
                 result = await client.call_tool_safe(name, kwargs)
                 if not result["success"]:

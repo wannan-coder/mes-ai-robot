@@ -1,17 +1,15 @@
 """
 MCP客户端 — 连接外部MCP服务器
 通过stdio协议与外部MCP工具进程通信，实现工具发现和调用代理。
+
+注意：使用延迟导入避免与本地mcp包名冲突。
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from typing import Any
-
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
 
 
 class MCPClient:
@@ -27,13 +25,22 @@ class MCPClient:
     def __init__(self, command: str, env: dict[str, str] | None = None):
         self._command = command
         self._env = env or {}
-        self._session: ClientSession | None = None
+        self._session = None
         self._tools_cache: list[dict] = []
         self._stdio_context = None
         self._session_context = None
 
     async def connect(self) -> None:
         """建立与MCP服务器的连接"""
+        import importlib
+
+        _mcp_client_stdio = importlib.import_module("mcp.client.stdio")
+        stdio_client = _mcp_client_stdio.stdio_client
+
+        _mcp_module = importlib.import_module("mcp")
+        ClientSession = _mcp_module.ClientSession
+        StdioServerParameters = _mcp_module.StdioServerParameters
+
         merged_env = {**os.environ, **self._env}
 
         server_params = StdioServerParameters(

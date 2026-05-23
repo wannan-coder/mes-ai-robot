@@ -6,6 +6,7 @@ Supervisor编排Agent — 中央协调者
 
 from __future__ import annotations
 
+import json
 import operator
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -50,11 +51,18 @@ SUPERVISOR_SYSTEM_PROMPT = """你是一个智能客服系统的Supervisor（主�
 3. 确保所有回复都经过合规审查
 
 可用的子Agent：
-- intent_router: 意图识别和分类
-- knowledge_rag: 知识库检索和回答
-- ticket_handler: 工单创建和查询
-- compliance_checker: 合规审查和敏感词检测
-- logistics_handler: 物流查询（快递轨迹、运单信息）
+- knowledge_rag: 知识库检索和回答（产品咨询、政策了解、利率查询）
+- ticket_handler: 工单创建和查询（退款申请、理赔申请、开户申请、投诉）
+- compliance_checker: 合规审查和敏感词检测（资金安全、账户异常、欺诈举报）
+- logistics_handler: 物流查询（快递轨迹、运单状态、配送进度、包裹查询）
+
+路由规则示例：
+- "理财产品A收益率是多少" → knowledge_rag
+- "我要申请退款" → ticket_handler
+- "我的快递到哪了" → logistics_handler
+- "查询工单12345的物流状态" → logistics_handler
+- "运单号SF123456包裹追踪" → logistics_handler
+- "账户被盗了" → compliance_checker
 
 根据用户消息，决定下一步路由到哪个Agent。
 """
@@ -75,20 +83,37 @@ class SupervisorNode:
 
         context = self.working_memory.get_context(session_id)
 
+        # Extract the last user message explicitly
+        last_user_message = ""
+        for msg in reversed(messages):
+            if hasattr(msg, "content") and msg.__class__.__name__ == "HumanMessage":
+                last_user_message = msg.content
+                break
+
         routing_prompt = [
             SystemMessage(content=SUPERVISOR_SYSTEM_PROMPT),
-            SystemMessage(content=f"当前工作记忆上下文: {context}"),
-            *messages,
-            HumanMessage(content=(
-                "请分析用户的最新消息，返回应该路由到的Agent名称。"
-                "只返回以下之一: knowledge_rag, ticket_handler, compliance_checker"
-            )),
+            HumanMessage(content=f"""用户消息: {last_user_message}
+
+请分析上述用户消息，返回应该路由到的Agent名称。
+只返回以下之一: knowledge_rag, ticket_handler, compliance_checker, logistics_handler
+不要返回其他任何内容，只返回Agent名称。"""),
         ]
 
         response = await self.llm.ainvoke(routing_prompt)
         intent = response.content.strip().lower()
 
-        valid_intents = {"knowledge_rag", "ticket_handler", "compliance_checker"}
+        # Clean up common variations
+        intent = intent.replace(".", "").replace("。", "").strip()
+        if "logistics" in intent or "logistics_handler" in intent:
+            intent = "logistics_handler"
+        elif "ticket" in intent or "ticket_handler" in intent:
+            intent = "ticket_handler"
+        elif "compliance" in intent or "compliance_checker" in intent:
+            intent = "compliance_checker"
+        else:
+            intent = "knowledge_rag"
+
+        valid_intents = {"knowledge_rag", "ticket_handler", "compliance_checker", "logistics_handler"}
         if intent not in valid_intents:
             intent = "knowledge_rag"
 
@@ -114,8 +139,15 @@ class SupervisorNode:
         else:
             result_parts = []
             for agent_name, result in sub_results.items():
+                if agent_name == "compliance":
+                    continue
                 if result:
-                    result_parts.append(result)
+                    if isinstance(result, str):
+                        result_parts.append(result)
+                    elif isinstance(result, dict):
+                        result_parts.append(json.dumps(result, ensure_ascii=False))
+                    else:
+                        result_parts.append(str(result))
             final_response = "\n\n".join(result_parts) if result_parts else "抱歉，暂时无法处理您的请求，请稍后重试。"
 
         return {
@@ -169,7 +201,9 @@ def create_supervisor_graph(
         enable_checkpointing: 是否启用检查点（支持断点恢复）
     """
     if llm is None:
-        llm = ChatOpenAI(model="gpt-4o", temperature=0)
+        import os
+        model_name = os.getenv("MODEL_NAME", "gpt-3.5-turbo")
+        llm = ChatOpenAI(model=model_name, temperature=0)
     if working_memory is None:
         working_memory = WorkingMemory()
 
