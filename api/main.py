@@ -23,6 +23,7 @@ from memory.long_term import LongTermMemory
 from mcp_local.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools, register_external_tools
 from mcp_local.mcp_client import MCPClient
 from tracing.otel_config import init_tracer, AgentMetrics
+from api.wechat import router as wechat_router
 
 load_dotenv()
 
@@ -159,11 +160,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(wechat_router)
+
 
 class ChatRequest(BaseModel):
     message: str
     user_id: str = "anonymous"
     session_id: str | None = None
+    source: str = "api"
+    chat_type: str = "private"
+    user_role: str = ""
+    wechat_chat_id: str | None = None
 
 
 class ChatResponse(BaseModel):

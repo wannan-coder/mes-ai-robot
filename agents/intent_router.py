@@ -14,6 +14,36 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.language_models import BaseChatModel
 
 from tracing.otel_config import trace_agent_call
+from models.wechat_models import UserRole
+
+
+INTENT_SYSTEM_PROMPT_WITH_ROLE = """你是一个专业的意图识别Agent，负责分析用户的客服消息。
+
+请从以下维度分析用户意图：
+1. 一级意图分类: consultation(咨询), complaint(投诉), transaction(交易办理), account(账户), compliance(合规), logistics(物流)
+2. 二级意图: 具体的业务子类型
+3. 置信度: 0.0-1.0
+4. 关键实体: 提取订单号、产品名、金额等关键信息
+5. 建议路由: knowledge_rag(知识查询), ticket_handler(工单处理), compliance_checker(合规审查), logistics_handler(物流查询)
+
+用户角色信息：
+- 角色: {user_role}
+
+角色上下文增强规则：
+- 生产部门用户：优先识别生产相关问题（设备故障、生产排程、原料供应）
+- 销售部门用户：优先识别销售相关问题（订单状态、客户信息、报价查询）
+- 客服部门用户：全场景覆盖，无优先偏向
+
+以JSON格式返回：
+{{
+    "primary_intent": "consultation",
+    "secondary_intent": "product_inquiry",
+    "confidence": 0.95,
+    "entities": {{"product": "理财产品A"}},
+    "suggested_agent": "knowledge_rag",
+    "role_relevance": 0.8
+}}
+"""
 
 
 class IntentCategory(str, Enum):
@@ -68,6 +98,50 @@ class IntentRouterAgent:
 
     def __init__(self, llm: BaseChatModel):
         self.llm = llm
+
+    @trace_agent_call("intent_router_with_role")
+    async def classify_with_role(
+        self,
+        user_message: str,
+        user_role: str | None = None,
+    ) -> IntentResult:
+        """基于角色上下文的意图识别"""
+        role_label = {
+            UserRole.PRODUCTION.value: "生产部门",
+            UserRole.SALES.value: "销售部门",
+            UserRole.CUSTOMER_SERVICE.value: "客服部门",
+        }.get(user_role or "", "未知")
+
+        prompt = INTENT_SYSTEM_PROMPT_WITH_ROLE.format(
+            user_role=role_label,
+        )
+
+        messages = [
+            SystemMessage(content=prompt),
+            HumanMessage(content=f"用户消息: {user_message}"),
+        ]
+
+        response = await self.llm.ainvoke(messages)
+
+        import json
+        try:
+            result = json.loads(response.content)
+        except json.JSONDecodeError:
+            result = {
+                "primary_intent": "unknown",
+                "secondary_intent": "unknown",
+                "confidence": 0.0,
+                "entities": {},
+                "suggested_agent": "knowledge_rag",
+            }
+
+        return IntentResult(
+            primary_intent=IntentCategory(result.get("primary_intent", "unknown")),
+            secondary_intent=result.get("secondary_intent", "unknown"),
+            confidence=result.get("confidence", 0.0),
+            entities=result.get("entities", {}),
+            suggested_agent=result.get("suggested_agent", "knowledge_rag"),
+        )
 
     @trace_agent_call("intent_router")
     async def classify(self, user_message: str) -> IntentResult:

@@ -40,6 +40,11 @@ class AgentState(TypedDict):
     final_response: str
     current_agent: str
     retry_count: int
+    # 企微渠道扩展字段
+    source: str
+    chat_type: str
+    user_role: str
+    wechat_chat_id: str
 
 
 # ─── Supervisor节点 ───
