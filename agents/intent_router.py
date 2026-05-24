@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 from tracing.otel_config import trace_agent_call
 
@@ -66,7 +66,7 @@ INTENT_SYSTEM_PROMPT = """你是一个专业的意图识别Agent，负责分析�
 class IntentRouterAgent:
     """意图路由Agent"""
 
-    def __init__(self, llm: ChatOpenAI):
+    def __init__(self, llm: BaseChatModel):
         self.llm = llm
 
     @trace_agent_call("intent_router")

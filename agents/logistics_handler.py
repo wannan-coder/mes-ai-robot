@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 from tracing.otel_config import trace_agent_call
 
@@ -50,7 +50,7 @@ class LogisticsHandlerAgent:
 
     def __init__(
         self,
-        llm: ChatOpenAI,
+        llm: BaseChatModel,
         mcp_tools: dict[str, Any] | None = None,
     ):
         """

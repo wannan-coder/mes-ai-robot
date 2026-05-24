@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 from memory.long_term import LongTermMemory
 from tracing.otel_config import trace_agent_call
@@ -41,7 +41,7 @@ QUERY_REWRITE_PROMPT = """请将用户的口语化问题改写为更适合向量
 class KnowledgeRAGAgent:
     """知识检索Agent - 实现完整RAG流程"""
 
-    def __init__(self, llm: ChatOpenAI, long_term_memory: LongTermMemory | None = None):
+    def __init__(self, llm: BaseChatModel, long_term_memory: LongTermMemory | None = None):
         self.llm = llm
         self.long_term_memory = long_term_memory or LongTermMemory()
 

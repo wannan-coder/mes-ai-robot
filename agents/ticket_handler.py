@@ -12,7 +12,7 @@ from enum import Enum
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 from tracing.otel_config import trace_agent_call
 
@@ -105,7 +105,7 @@ class TicketStore:
 class TicketHandlerAgent:
     """工单处理Agent"""
 
-    def __init__(self, llm: ChatOpenAI, ticket_store: TicketStore | None = None):
+    def __init__(self, llm: BaseChatModel, ticket_store: TicketStore | None = None):
         self.llm = llm
         self.ticket_store = ticket_store or TicketStore()
 

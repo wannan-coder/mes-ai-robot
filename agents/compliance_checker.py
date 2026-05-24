@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.language_models import BaseChatModel
 
 from tracing.otel_config import trace_agent_call
 
@@ -64,7 +64,7 @@ COMPLIANCE_SYSTEM_PROMPT = """你是一个金融合规审查Agent，负责审查
 class ComplianceCheckerAgent:
     """合规审查Agent"""
 
-    def __init__(self, llm: ChatOpenAI):
+    def __init__(self, llm: BaseChatModel):
         self.llm = llm
 
     def _rule_based_check(self, content: str) -> list[str]:

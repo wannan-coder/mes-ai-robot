@@ -20,8 +20,8 @@ from agents.supervisor import create_supervisor_graph
 from memory.working_memory import WorkingMemory
 from memory.short_term import ShortTermMemory
 from memory.long_term import LongTermMemory
-from mcp.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools, register_external_tools
-from mcp.mcp_client import MCPClient
+from mcp_local.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools, register_external_tools
+from mcp_local.mcp_client import MCPClient
 from tracing.otel_config import init_tracer, AgentMetrics
 
 load_dotenv()

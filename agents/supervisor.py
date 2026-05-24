@@ -11,7 +11,7 @@ import operator
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
 from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.checkpoint.memory import MemorySaver
@@ -71,7 +71,7 @@ SUPERVISOR_SYSTEM_PROMPT = """你是一个智能客服系统的Supervisor（主�
 class SupervisorNode:
     """Supervisor决策节点"""
 
-    def __init__(self, llm: ChatOpenAI, working_memory: WorkingMemory):
+    def __init__(self, llm: ChatAnthropic, working_memory: WorkingMemory):
         self.llm = llm
         self.working_memory = working_memory
 
@@ -179,7 +179,7 @@ def should_check_compliance(state: AgentState) -> str:
 # ─── 构建Graph ───
 
 def create_supervisor_graph(
-    llm: ChatOpenAI | None = None,
+    llm: ChatAnthropic | None = None,
     working_memory: WorkingMemory | None = None,
     short_term_memory: ShortTermMemory | None = None,
     long_term_memory: LongTermMemory | None = None,
@@ -202,8 +202,9 @@ def create_supervisor_graph(
     """
     if llm is None:
         import os
-        model_name = os.getenv("MODEL_NAME", "gpt-3.5-turbo")
-        llm = ChatOpenAI(model=model_name, temperature=0)
+        model_name = os.getenv("MODEL_NAME", "glm-5")
+        base_url = os.getenv("ANTHROPIC_BASE_URL")
+        llm = ChatAnthropic(model=model_name, anthropic_api_url=base_url, temperature=0)
     if working_memory is None:
         working_memory = WorkingMemory()
 

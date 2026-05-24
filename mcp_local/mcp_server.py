@@ -13,7 +13,7 @@ from typing import Any, Callable, Awaitable, TYPE_CHECKING
 from datetime import datetime
 
 if TYPE_CHECKING:
-    from mcp.mcp_client import MCPClient
+    from mcp_local.mcp_client import MCPClient
 
 
 @dataclass
