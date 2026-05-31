@@ -3,7 +3,7 @@
     "ls-wb-logistics": {
       "command": "ls-wb-mcp",
       "env": {
-        "LS_WB_JWT_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJ7XCJuYW1lXCI6XCJ5YW5nXCIsXCJkZXRhaWxzXCI6XCJ1c2VyXCJ9IiwiaWF0IjoxNzc5NTE2MDM0LCJleHAiOjE3Nzk2MDI0MzR9.2EM6Vp0yjot9UGgaQanKtCo-QslK2EUJVZmtcIT0a0pMSsvL1Ed0Lo57HOZYaHOkDs90n4V8r6wBrkyYvCm9LQ"
+        "LS_WB_JWT_TOKEN": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJ7XCJuYW1lXCI6XCIxNTgwMDQ1NjUwOFwiLFwiZGV0YWlsc1wiOlwidXNlclwifSIsImlhdCI6MTc3OTc3MjYxMiwiZXhwIjoxNzc5ODU5MDEyfQ.jhby-Z_arGHZltf2FRZssFqs4ypaWveOppwF9tP0riSwr6h_JVDq8d4q74jRf0Mc8IuoLjM3rLiYhJFEDbJBIA"
       }
     }
   }

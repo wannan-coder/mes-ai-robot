@@ -365,13 +365,16 @@ def create_logistics_tools(server: MCPToolServer) -> MCPToolServer:
         input_schema={
             "type": "object",
             "properties": {
-                "work_order_id": {"type": "integer", "description": "工单ID"},
+                "work_order_id": {
+                    "anyOf": [{"type": "integer"}, {"type": "string"}],
+                    "description": "工单ID（支持整数或字符串格式，如 P202503260023406）"
+                },
             },
             "required": ["work_order_id"],
         },
         category="logistics",
     )
-    async def query_express_detail(work_order_id: int) -> dict:
+    async def query_express_detail(work_order_id: int | str) -> dict:
         return {
             "work_order_id": work_order_id,
             "waybill_code": "SF1234567890",

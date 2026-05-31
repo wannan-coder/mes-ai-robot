@@ -103,7 +103,13 @@ async def _call_mcp_tool(name: str, kwargs: dict) -> Any:
 def _make_tool_wrapper(tool_name: str):
     """创建工具调用包装函数"""
     async def wrapper(**kwargs) -> Any:
-        return await _call_mcp_tool(tool_name, kwargs)
+        result = await _call_mcp_tool(tool_name, kwargs)
+        # MCP 工具返回格式: {success: bool, error: str, message: str, data: dict}
+        # 如果工具内部报告失败，抛出异常
+        if isinstance(result, dict) and result.get("success") is False:
+            error_msg = result.get("message") or result.get("error") or "Unknown error"
+            raise RuntimeError(error_msg)
+        return result
     return wrapper
 
 

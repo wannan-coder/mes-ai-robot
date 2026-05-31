@@ -78,27 +78,27 @@ class LogisticsHandlerAgent:
             return result
         except json.JSONDecodeError:
             result = {"action": "unknown"}
+            # 支持多种ID格式：纯数字、字母开头、数字字母组合
+            # 匹配 "工单号"、"工单"、"工单物流" 等各种形式，冒号可选
             id_patterns = [
-                (r"工单[号]?[:\s]*(\d+)", "work_order_id"),
-                (r"订单[号]?[:\s]*(\d+)", "pres_order_id"),
-                (r"ORD[-_]?\d+", "pres_order_id"),
-                (r"WO[-_]?\d+", "work_order_id"),
+                (r"工单(?:号|物流)?[：:]?\s*([A-Za-z0-9][-_A-Za-z0-9]*)", "work_order_id"),
+                (r"订单(?:号)?[：:]?\s*([A-Za-z0-9][-_A-Za-z0-9]*)", "pres_order_id"),
+                (r"(?:WO|wo)[-_]?([A-Za-z0-9]+)", "work_order_id"),
+                (r"(?:ORD|ord)[-_]?([A-Za-z0-9]+)", "pres_order_id"),
             ]
             for pattern, key in id_patterns:
                 match = re.search(pattern, user_message, re.IGNORECASE)
                 if match:
                     id_value = match.group(1) if match.lastindex else match.group()
-                    try:
-                        result[key] = int(re.sub(r"[^0-9]", "", id_value))
-                        result["action"] = key == "work_order_id" and "express_detail" or "waybill_by_order"
-                    except ValueError:
-                        pass
+                    # 保留原始ID值（字符串形式），同时提取数字部分
+                    result[key] = id_value
+                    result["action"] = key == "work_order_id" and "express_detail" or "waybill_by_order"
                     break
 
             return result
 
     @trace_agent_call("logistics_query_express")
-    async def query_express_detail(self, work_order_id: int) -> str:
+    async def query_express_detail(self, work_order_id: int | str) -> str:
         """查询快递物流详情"""
         tool = self.mcp_tools.get("query_express_detail")
         if tool is None:
@@ -106,18 +106,44 @@ class LogisticsHandlerAgent:
 
         try:
             if callable(tool):
-                data = await tool(work_order_id=work_order_id)
+                # 尝试转换为整数（兼容旧接口），失败则使用字符串
+                try:
+                    numeric_id = int(work_order_id) if isinstance(work_order_id, str) else work_order_id
+                    data = await tool(work_order_id=numeric_id)
+                except ValueError:
+                    # 工单ID包含字母，无法转换为整数
+                    return (
+                        f"抱歉，工单ID '{work_order_id}' 格式不被物流系统支持。\n"
+                        f"当前物流查询系统仅支持纯数字格式的工单ID。\n"
+                        f"请提供正确的工单ID（如：202503260023406），或联系客服获取帮助。"
+                    )
             else:
                 return f"物流查询工具配置错误。"
 
             return self._format_express_result(data, work_order_id)
         except Exception as e:
-            return f"物流查询失败: {str(e)}"
+            error_msg = str(e)
+            # 处理外部服务验证错误
+            if "int_parsing" in error_msg or "valid integer" in error_msg:
+                return (
+                    f"抱歉，工单ID '{work_order_id}' 格式不被物流系统支持。\n"
+                    f"当前物流查询系统仅支持纯数字格式的工单ID。\n"
+                    f"请提供正确的工单ID（如：202503260023406），或联系客服获取帮助。"
+                )
+            # 处理认证错误 (包含认证相关关键词)
+            if any(kw in error_msg.lower() for kw in ["token", "auth", "认证", "401"]):
+                return f"物流查询失败 (工单ID: {work_order_id})\n错误: Token无效或已过期\n请稍后重试或联系客服。"
+            # 其他 API 错误（如工单不存在等）
+            return (
+                f"物流查询失败 (工单ID: {work_order_id})\n"
+                f"错误: {error_msg}\n"
+                f"请确认工单ID是否正确，或联系客服获取帮助。"
+            )
 
     @trace_agent_call("logistics_query_waybill")
     async def query_waybill_by_order(
         self,
-        pres_order_id: int,
+        pres_order_id: int | str,
         waybill_type: str | None = None,
     ) -> str:
         """查询订单关联的运单信息"""
@@ -127,10 +153,19 @@ class LogisticsHandlerAgent:
 
         try:
             if callable(tool):
-                data = await tool(
-                    pres_order_id=pres_order_id,
-                    waybill_type=waybill_type,
-                )
+                # 尝试转换为整数（兼容旧接口），失败则使用字符串
+                try:
+                    numeric_id = int(pres_order_id) if isinstance(pres_order_id, str) else pres_order_id
+                    data = await tool(
+                        pres_order_id=numeric_id,
+                        waybill_type=waybill_type,
+                    )
+                except ValueError:
+                    # 订单ID包含字母，无法转换为整数，使用原始值
+                    data = await tool(
+                        pres_order_id=pres_order_id,
+                        waybill_type=waybill_type,
+                    )
             else:
                 return f"运单查询工具配置错误。"
 
@@ -156,8 +191,20 @@ class LogisticsHandlerAgent:
         except Exception as e:
             return f"运单类型查询失败: {str(e)}"
 
-    def _format_express_result(self, data: dict, work_order_id: int) -> str:
+    def _format_express_result(self, data: dict, work_order_id: int | str) -> str:
         """格式化快递查询结果"""
+        # 检查API返回的错误信息 (code != 0 表示错误)
+        code = data.get("code")
+        if code is not None and code != 0 and code != "0":
+            error_msg = data.get("msg", "查询失败")
+            # 特殊错误码处理
+            if code == 410:
+                return f"物流查询失败 (工单ID: {work_order_id})\n错误: 工单ID不存在或格式异常\n请确认工单ID是否正确，或联系客服获取帮助。"
+            elif code == 401:
+                return f"物流查询失败 (工单ID: {work_order_id})\n错误: Token无效或已过期\n请稍后重试或联系客服。"
+            else:
+                return f"物流查询失败 (工单ID: {work_order_id})\n错误: {error_msg}\n请稍后重试或联系客服。"
+
         lines = [f"📦 快递物流查询结果\n"]
         lines.append(f"工单ID: {work_order_id}")
         lines.append(f"快递公司: {data.get('express_company', '未知')}")
@@ -172,7 +219,7 @@ class LogisticsHandlerAgent:
 
         return "\n".join(lines)
 
-    def _format_waybill_result(self, data: dict, pres_order_id: int) -> str:
+    def _format_waybill_result(self, data: dict, pres_order_id: int | str) -> str:
         """格式化运单查询结果"""
         lines = [f"📦 运单信息查询结果\n"]
         lines.append(f"处方订单ID: {pres_order_id}")

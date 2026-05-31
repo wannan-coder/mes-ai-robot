@@ -21,6 +21,7 @@ from agents.knowledge_rag import KnowledgeRAGAgent
 from agents.ticket_handler import TicketHandlerAgent
 from agents.compliance_checker import ComplianceCheckerAgent
 from agents.logistics_handler import LogisticsHandlerAgent
+from agents.online_issue_troubleshooting import OnlineIssueTroubleshootingAgent
 from memory.working_memory import WorkingMemory
 from memory.short_term import ShortTermMemory
 from memory.long_term import LongTermMemory
@@ -100,8 +101,14 @@ class SupervisorNode:
             HumanMessage(content=f"""用户消息: {last_user_message}
 
 请分析上述用户消息，返回应该路由到的Agent名称。
-只返回以下之一: knowledge_rag, ticket_handler, compliance_checker, logistics_handler
+只返回以下之一: knowledge_rag, ticket_handler, compliance_checker, logistics_handler, online_issue_troubleshooting
 不要返回其他任何内容，只返回Agent名称。"""),
+            HumanMessage(content=(
+                "Additional valid route: online_issue_troubleshooting. "
+                "Use it for production issues, online errors, timeouts, abnormal status, "
+                "data inconsistency, logs, traceId/requestId, API paths, orderId, "
+                "patientId, taskId, or read-only SQL investigation."
+            )),
         ]
 
         response = await self.llm.ainvoke(routing_prompt)
@@ -111,6 +118,8 @@ class SupervisorNode:
         intent = intent.replace(".", "").replace("。", "").strip()
         if "logistics" in intent or "logistics_handler" in intent:
             intent = "logistics_handler"
+        elif "online_issue" in intent or "troubleshooting" in intent:
+            intent = "online_issue_troubleshooting"
         elif "ticket" in intent or "ticket_handler" in intent:
             intent = "ticket_handler"
         elif "compliance" in intent or "compliance_checker" in intent:
@@ -118,7 +127,13 @@ class SupervisorNode:
         else:
             intent = "knowledge_rag"
 
-        valid_intents = {"knowledge_rag", "ticket_handler", "compliance_checker", "logistics_handler"}
+        valid_intents = {
+            "knowledge_rag",
+            "ticket_handler",
+            "compliance_checker",
+            "logistics_handler",
+            "online_issue_troubleshooting",
+        }
         if intent not in valid_intents:
             intent = "knowledge_rag"
 
@@ -172,6 +187,7 @@ def route_to_agent(state: AgentState) -> str:
         "ticket_handler": "ticket_handler",
         "compliance_checker": "compliance_check",
         "logistics_handler": "logistics_handler",
+        "online_issue_troubleshooting": "online_issue_troubleshooting",
     }
     return route_map.get(intent, "knowledge_rag")
 
@@ -220,6 +236,7 @@ def create_supervisor_graph(
     ticket_agent = TicketHandlerAgent(llm)
     compliance_agent = ComplianceCheckerAgent(llm)
     logistics_agent = LogisticsHandlerAgent(llm, mcp_tools=mcp_tools)
+    troubleshooting_agent = OnlineIssueTroubleshootingAgent(llm)
 
     graph = StateGraph(AgentState)
 
@@ -228,6 +245,7 @@ def create_supervisor_graph(
     graph.add_node("ticket_handler", ticket_agent.process)
     graph.add_node("compliance_check", compliance_agent.process)
     graph.add_node("logistics_handler", logistics_agent.process)
+    graph.add_node("online_issue_troubleshooting", troubleshooting_agent.process)
     graph.add_node("synthesize", supervisor.synthesize_response)
 
     graph.set_entry_point("supervisor_route")
@@ -240,12 +258,14 @@ def create_supervisor_graph(
             "ticket_handler": "ticket_handler",
             "compliance_check": "compliance_check",
             "logistics_handler": "logistics_handler",
+            "online_issue_troubleshooting": "online_issue_troubleshooting",
         },
     )
 
     graph.add_edge("knowledge_rag", "compliance_check")
     graph.add_edge("ticket_handler", "compliance_check")
     graph.add_edge("logistics_handler", "compliance_check")
+    graph.add_edge("online_issue_troubleshooting", "compliance_check")
     graph.add_edge("compliance_check", "synthesize")
     graph.add_edge("synthesize", END)
 
