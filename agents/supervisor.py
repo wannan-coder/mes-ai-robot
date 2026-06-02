@@ -205,6 +205,7 @@ def create_supervisor_graph(
     short_term_memory: ShortTermMemory | None = None,
     long_term_memory: LongTermMemory | None = None,
     mcp_tools: dict[str, Any] | None = None,
+    troubleshooting_tools: dict[str, Any] | None = None,
     enable_checkpointing: bool = True,
 ) -> StateGraph:
     """
@@ -219,6 +220,7 @@ def create_supervisor_graph(
         short_term_memory: 短期记忆
         long_term_memory: 长期记忆
         mcp_tools: MCP工具函数字典（用于物流查询等外部工具）
+        troubleshooting_tools: 问题排查工具字典（Graphify, Serena, Houyi）
         enable_checkpointing: 是否启用检查点（支持断点恢复）
     """
     if llm is None:
@@ -236,7 +238,7 @@ def create_supervisor_graph(
     ticket_agent = TicketHandlerAgent(llm)
     compliance_agent = ComplianceCheckerAgent(llm)
     logistics_agent = LogisticsHandlerAgent(llm, mcp_tools=mcp_tools)
-    troubleshooting_agent = OnlineIssueTroubleshootingAgent(llm)
+    troubleshooting_agent = OnlineIssueTroubleshootingAgent(llm, tools=troubleshooting_tools)
 
     graph = StateGraph(AgentState)
 

@@ -9,6 +9,16 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any, AsyncGenerator
 
+# 清除代理设置，修复腾讯云 GLM-5 API 连接问题
+# 必须在导入 httpx/langchain 之前设置
+os.environ.pop("HTTP_PROXY", None)
+os.environ.pop("HTTPS_PROXY", None)
+os.environ.pop("ALL_PROXY", None)
+os.environ["NO_PROXY"] = "*"
+
+# 修复 OpenMP 库冲突问题（FAISS/NumPy/PyTorch 等库的 OpenMP 冲突）
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,6 +38,38 @@ from api.wechat import router as wechat_router
 load_dotenv()
 
 
+# 初始化问题排查工具
+def _init_troubleshooting_tools() -> dict[str, Any]:
+    """初始化 Graphify、Serena、Houyi 工具"""
+    tools = {}
+
+    # Graphify 知识图谱工具
+    try:
+        from tools.graphify_tool import create_graphify_tool
+        graphify_path = os.getenv("GRAPHIFY_GRAPH_PATH")
+        tools["graphify"] = create_graphify_tool(graphify_path)
+    except Exception as e:
+        print(f"[WARN] Graphify 工具初始化失败: {e}")
+
+    # Houyi 数据库验证工具
+    try:
+        from tools.houyi_tool import create_houyi_tool
+        default_cluster = os.getenv("HOUYI_DEFAULT_CLUSTER", "MES")
+        tools["houyi"] = create_houyi_tool(default_cluster=default_cluster)
+    except Exception as e:
+        print(f"[WARN] Houyi 工具初始化失败: {e}")
+
+    # Serena 代码分析工具
+    try:
+        from tools.serena_tool import create_serena_tool
+        serena_path = os.getenv("SERENA_PROJECT_PATH")
+        tools["serena"] = create_serena_tool(project_path=serena_path)
+    except Exception as e:
+        print(f"[WARN] Serena 工具初始化失败: {e}")
+
+    return tools
+
+
 working_memory = WorkingMemory()
 short_term_memory = ShortTermMemory(redis_url=os.getenv("REDIS_URL", "redis://localhost:6379/0"))
 long_term_memory = LongTermMemory(index_path=os.getenv("FAISS_INDEX_PATH", "./vector_store/faiss_index"))
@@ -35,6 +77,7 @@ mcp_server = create_default_tools(create_logistics_tools(MCPToolServer()))
 metrics = AgentMetrics()
 graph = None
 mcp_client: MCPClient | None = None
+troubleshooting_tools: dict[str, Any] = {}
 
 
 async def _connect_external_mcp() -> dict[str, Any] | None:
@@ -116,7 +159,7 @@ def _make_tool_wrapper(tool_name: str):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
-    global graph
+    global graph, troubleshooting_tools
 
     init_tracer(
         service_name=os.getenv("OTEL_SERVICE_NAME", "smart-cs-multi-agent"),
@@ -125,11 +168,17 @@ async def lifespan(app: FastAPI):
 
     mcp_tools = await _connect_external_mcp()
 
+    # 初始化问题排查工具
+    troubleshooting_tools = _init_troubleshooting_tools()
+    print(f"[INFO] 问题排查工具已初始化: {list(troubleshooting_tools.keys())}")
+    print(f"[DEBUG] troubleshooting_tools content: {troubleshooting_tools}")
+
     graph = create_supervisor_graph(
         working_memory=working_memory,
         short_term_memory=short_term_memory,
         long_term_memory=long_term_memory,
         mcp_tools=mcp_tools,
+        troubleshooting_tools=troubleshooting_tools,
     )
 
     long_term_memory.add_document(
