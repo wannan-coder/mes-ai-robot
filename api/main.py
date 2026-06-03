@@ -4,6 +4,7 @@ FastAPI入口 — 提供REST API + SSE流式响应
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -34,6 +35,7 @@ from mcp_local.mcp_server import MCPToolServer, create_default_tools, create_log
 from mcp_local.mcp_client import MCPClient
 from tracing.otel_config import init_tracer, AgentMetrics
 from api.wechat import router as wechat_router
+from services.wechat_websocket import WeChatWebSocketService
 
 load_dotenv()
 
@@ -78,6 +80,7 @@ metrics = AgentMetrics()
 graph = None
 mcp_client: MCPClient | None = None
 troubleshooting_tools: dict[str, Any] = {}
+ws_service: WeChatWebSocketService | None = None
 
 
 async def _connect_external_mcp() -> dict[str, Any] | None:
@@ -156,10 +159,46 @@ def _make_tool_wrapper(tool_name: str):
     return wrapper
 
 
+async def _start_websocket_service() -> WeChatWebSocketService | None:
+    """
+    启动WebSocket长连接服务
+
+    Returns:
+        WebSocket服务实例，配置不完整时返回None
+    """
+    import os
+
+    bot_id = os.getenv("WECHAT_BOT_ID", "")
+    bot_secret = os.getenv("WECHAT_BOT_SECRET", "")
+
+    if not bot_id or not bot_secret:
+        print("[WARN] WebSocket配置不完整，未启动长连接服务")
+        print("[INFO] 请配置 WECHAT_BOT_ID 和 WECHAT_BOT_SECRET 环境变量")
+        return None
+
+    # 创建WebSocket服务
+    ws = WeChatWebSocketService()
+
+    # 设置消息回调
+    from tasks.wechat_stream_processor import create_stream_processor
+    processor = create_stream_processor(ws)
+
+    ws.set_callbacks(
+        on_event=processor.handle_event,
+        on_user_message=processor.handle_user_message,
+        on_approval=processor.handle_approval,
+    )
+
+    # 启动连接（后台任务）
+    asyncio.create_task(ws.start())
+
+    return ws
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
-    global graph, troubleshooting_tools
+    global graph, troubleshooting_tools, ws_service
 
     init_tracer(
         service_name=os.getenv("OTEL_SERVICE_NAME", "smart-cs-multi-agent"),
@@ -194,7 +233,19 @@ async def lifespan(app: FastAPI):
         source="account_guide.md",
     )
 
+    # 启动WebSocket长连接服务（如果配置为websocket模式）
+    connection_mode = os.getenv("WECHAT_CONNECTION_MODE", "http")
+    if connection_mode == "websocket":
+        ws_service = await _start_websocket_service()
+        if ws_service:
+            print("[INFO] WebSocket长连接服务已启动")
+
     yield
+
+    # 清理资源
+    if ws_service:
+        await ws_service.stop()
+        print("[INFO] WebSocket服务已关闭")
 
     if mcp_client:
         await mcp_client.disconnect()
@@ -318,6 +369,45 @@ async def get_metrics():
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "version": "1.0.0"}
+
+
+@app.get("/api/wechat/ws/status")
+async def get_wechat_ws_status():
+    """获取WebSocket长连接状态"""
+    if ws_service is None:
+        return {
+            "enabled": False,
+            "mode": os.getenv("WECHAT_CONNECTION_MODE", "http"),
+            "message": "WebSocket服务未启用，请设置 WECHAT_CONNECTION_MODE=websocket",
+        }
+
+    status = ws_service.get_status()
+    return {
+        "enabled": True,
+        "mode": "websocket",
+        "state": status.state.value,
+        "connected_at": status.connected_at,
+        "last_heartbeat_at": status.last_heartbeat_at,
+        "last_message_at": status.last_message_at,
+        "message_count": status.message_count,
+        "reconnect_count": status.reconnect_count,
+        "error_count": status.error_count,
+        "error_message": status.error_message,
+    }
+
+
+@app.get("/api/wechat/ws/logs")
+async def get_wechat_ws_logs(last_n: int = 50):
+    """获取WebSocket消息日志"""
+    if ws_service is None:
+        return {"enabled": False, "logs": []}
+
+    logs = ws_service.get_message_log(last_n=last_n)
+    return {
+        "enabled": True,
+        "total": len(logs),
+        "logs": logs,
+    }
 
 
 # 静态文件挂载（测试界面）
