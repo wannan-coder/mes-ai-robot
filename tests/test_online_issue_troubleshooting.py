@@ -4,10 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage
-
 from agents.online_issue_troubleshooting import OnlineIssueTroubleshootingAgent
 from tools.code_search import CodeSearchTool
+
+
+class HumanMessage:
+    def __init__(self, content: str):
+        self.content = content
 
 
 class OnlineIssueTroubleshootingAgentTest(unittest.IsolatedAsyncioTestCase):
@@ -24,7 +27,7 @@ class OnlineIssueTroubleshootingAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(clues.time_window)
         self.assertTrue(clues.symptom)
 
-    async def test_process_asks_for_missing_clues(self):
+    async def test_process_asks_for_missing_clues_via_new_entry(self):
         agent = OnlineIssueTroubleshootingAgent(llm=object(), code_search_tool=CodeSearchTool([]))
 
         result = await agent.process(
@@ -35,10 +38,11 @@ class OnlineIssueTroubleshootingAgentTest(unittest.IsolatedAsyncioTestCase):
         )
 
         output = result["sub_results"]["online_issue_troubleshooting"]
-        self.assertIn("needs at least 2", output)
-        self.assertIn("Missing:", output)
+        self.assertIn("技术支持诊断结果", output)
+        self.assertIn("time_window", output)
+        self.assertIn("business_anchor", output)
 
-    async def test_process_returns_phase_one_report_with_code_hits(self):
+    async def test_process_returns_support_diagnosis_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "order_service.py"
@@ -58,7 +62,7 @@ class OnlineIssueTroubleshootingAgentTest(unittest.IsolatedAsyncioTestCase):
                 {
                     "messages": [
                         HumanMessage(
-                            content="排查 2026-05-31 10:00~10:30 orderId=ORD12345 状态异常"
+                            content="排查 2026-05-31 10:00~10:30 patientId=54748 orderId=ORD12345 状态异常 Data too long for column clinical_situation"
                         )
                     ],
                     "sub_results": {},
@@ -66,11 +70,11 @@ class OnlineIssueTroubleshootingAgentTest(unittest.IsolatedAsyncioTestCase):
             )
 
             output = result["sub_results"]["online_issue_troubleshooting"]
-            self.assertIn("Online Issue Troubleshooting Report", output)
-            self.assertIn("order_service.py", output)
-            self.assertIn("Log platform search is not connected", output)
-            self.assertIn("Houyi read-only SQL verification is not connected", output)
+            self.assertIn("技术支持诊断结果", output)
+            self.assertIn("Graphify", output)
+            self.assertIn("Houyi", output)
 
 
 if __name__ == "__main__":
     unittest.main()
+

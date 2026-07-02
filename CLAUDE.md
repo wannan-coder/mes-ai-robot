@@ -105,3 +105,22 @@ See `.env.example` for full list. Critical ones:
 
 - `order_query` MCP tool exists but no `OrderHandlerAgent` consumes it (see `spec/订单查询业务场景.md`)
 - WeChat integration is designed but not yet implemented (see `spec/wechat-integration/spec.md`)
+
+### Support Diagnosis Agent
+
+新增 `SupportDiagnosisAgent` 作为技术支持诊断入口，主要文件：
+
+- `agents/support_diagnosis.py`: Agent facade 与 Markdown 渲染
+- `services/diagnosis_runtime.py`: 诊断 runtime 编排
+- `models/support_diagnosis_models.py`: 请求、case、evidence、响应模型
+- `data/historical_cases/`: 本地历史案例卡
+- `api/support.py`: `/api/support/diagnose` router
+
+安全约束：默认不执行 Houyi SQL、不访问日志平台、不触发深度排查。外部工具不可用时返回 evidence gap。
+
+局部测试：
+
+```bash
+python -m unittest tests.test_support_diagnosis_mvp
+python -m unittest discover tests
+```

@@ -115,3 +115,21 @@ curl -X POST http://localhost:8000/api/chat \
 docker build -t smart-cs-python .
 docker run -p 8000:8000 --env-file .env smart-cs-python
 ```
+
+## 技术支持诊断接口
+
+新增专用诊断接口：
+
+```http
+POST /api/support/diagnose
+```
+
+请求体包含 `message`、`source`、`attachments` 和 `options`。`options.allow_sql`、`options.allow_log_search`、`options.allow_deep_investigation` 默认均为 `false`，因此第一版不会默认执行 Houyi SQL、日志检索或深度排查。
+
+示例：
+
+```bash
+curl -X POST http://localhost:8000/api/support/diagnose \
+  -H "Content-Type: application/json" \
+  -d '{"message":"患者许欢提交重启订单报错，提示 Data too long for column clinical_situation"}'
+```

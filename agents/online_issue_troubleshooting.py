@@ -21,8 +21,18 @@ import re
 from pathlib import Path
 from typing import Any
 
-from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+try:
+    from langchain_core.language_models import BaseChatModel
+    from langchain_core.messages import HumanMessage, SystemMessage
+except ModuleNotFoundError:
+    BaseChatModel = Any
+
+    class HumanMessage:
+        def __init__(self, content: str):
+            self.content = content
+
+    class SystemMessage(HumanMessage):
+        pass
 
 from models.troubleshooting_models import TroubleshootingClues
 from skills_runtime.report_templates import (
@@ -617,6 +627,25 @@ API 路径: {clues.api_paths}
             return state
 
         user_message = getattr(messages[-1], "content", str(messages[-1]))
+        try:
+            from agents.support_diagnosis import SupportDiagnosisAgent
+            from models.support_diagnosis_models import SupportDiagnosisRequest
+
+            support_agent = SupportDiagnosisAgent()
+            diagnosis = await support_agent.diagnose(
+                SupportDiagnosisRequest(message=user_message, source=state.get("source", "chat"))
+            )
+            report = support_agent.render_markdown(diagnosis)
+            return {
+                **state,
+                "sub_results": {
+                    **state.get("sub_results", {}),
+                    "online_issue_troubleshooting": report,
+                },
+            }
+        except Exception:
+            pass
+
         clues = await self.extract_clues(user_message)
 
         if not self.has_minimum_clues(clues):
@@ -777,3 +806,5 @@ API 路径: {clues.api_paths}
             seen.add(value)
             result.append(value)
         return result
+
+

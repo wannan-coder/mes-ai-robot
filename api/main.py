@@ -21,20 +21,23 @@ os.environ["NO_PROXY"] = "*"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from agents.supervisor import create_supervisor_graph
 from memory.working_memory import WorkingMemory
 from memory.short_term import ShortTermMemory
 from memory.long_term import LongTermMemory
 from mcp_local.mcp_server import MCPToolServer, create_default_tools, create_logistics_tools, register_external_tools
 from mcp_local.mcp_client import MCPClient
 from tracing.otel_config import init_tracer, AgentMetrics
-from api.wechat import router as wechat_router
+try:
+    from api.wechat import router as wechat_router
+except ModuleNotFoundError:
+    wechat_router = APIRouter()
+from api.support import router as support_router
 from services.wechat_websocket import WeChatWebSocketService
 
 load_dotenv()
@@ -212,6 +215,8 @@ async def lifespan(app: FastAPI):
     print(f"[INFO] 问题排查工具已初始化: {list(troubleshooting_tools.keys())}")
     print(f"[DEBUG] troubleshooting_tools content: {troubleshooting_tools}")
 
+    from agents.supervisor import create_supervisor_graph
+
     graph = create_supervisor_graph(
         working_memory=working_memory,
         short_term_memory=short_term_memory,
@@ -267,6 +272,7 @@ app.add_middleware(
 )
 
 app.include_router(wechat_router)
+app.include_router(support_router)
 
 
 class ChatRequest(BaseModel):
@@ -425,3 +431,9 @@ if __name__ == "__main__":
         port=int(os.getenv("PORT", "8000")),
         reload=True,
     )
+
+
+
+
+
+

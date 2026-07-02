@@ -1,0 +1,21 @@
+{
+  "case_key": "DEN-26993",
+  "title": "医生提交重启订单报错",
+  "symptom": "医生提交阶段/重启订单时页面返回 Error updating database",
+  "error_keywords": [
+    "MysqlDataTruncation",
+    "Data too long for column",
+    "clinical_situation",
+    "clinicalSituation"
+  ],
+  "root_cause": "baseInfo.clinicalSituation 超过 ace_patients_visit.clinical_situation 字段容量导致保存失败",
+  "temporary_solution": "缩短阶段临床情况后重新提交",
+  "related_tables": ["ace_patients_visit"],
+  "related_fields": ["clinical_situation", "clinicalSituation"],
+  "related_code": [
+    "VisitOrderController.addVisitBraceOrder",
+    "VisitOrderFacadeService.saveVisitBraceOrder",
+    "AcePatientsVisitMapper.updateByPrimaryKeySelective"
+  ],
+  "confidence": "high"
+}
