@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from models.support_diagnosis_models import Evidence, InvestigationCase
 from tools.graphify_tool import GraphifyTool, create_graphify_tool
 
@@ -24,11 +22,26 @@ class GraphRAGLocator:
         if not modules:
             return [Evidence(type="gap", source="Graphify", summary="No graph candidates found", content={"keywords": keywords}, confidence=0.0)]
 
+        source_files = []
+        neighbors = []
+        matched_keywords = []
+        for item in modules[:20]:
+            source_files.extend(item.get("source_files") or [item.get("source_file", "")])
+            neighbors.extend(item.get("neighbors", [])[:5])
+            if item.get("keyword_matched"):
+                matched_keywords.append(item["keyword_matched"])
+
         return [Evidence(
             type="graph",
             source="Graphify",
             summary=f"Graphify located {len(modules)} candidate modules",
-            content={"keywords": keywords, "modules": modules[:20]},
+            content={
+                "keywords": keywords,
+                "modules": modules[:20],
+                "neighbors": neighbors[:30],
+                "source_files": [value for value in dict.fromkeys(source_files) if value][:20],
+                "matched_keywords": list(dict.fromkeys(matched_keywords)),
+            },
             supports=[str(item.get("label", "")) for item in modules[:10] if isinstance(item, dict)],
             confidence=0.7,
         )]

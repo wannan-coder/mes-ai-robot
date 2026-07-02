@@ -133,3 +133,15 @@ curl -X POST http://localhost:8000/api/support/diagnose \
   -H "Content-Type: application/json" \
   -d '{"message":"患者许欢提交重启订单报错，提示 Data too long for column clinical_situation"}'
 ```
+
+## 技术支持诊断 Agent 上线增强
+
+`/api/support/diagnose` 当前由 `SupportDiagnosisAgent -> DiagnosisRuntimeGraph` 承载，集成 SQLite 诊断记忆、SQLite FTS 知识库、Graphify 代码图谱、MCP Registry/Houyi、只读日志检索和 evidence 持久化。
+
+健康检查：
+
+```bash
+curl http://localhost:8000/api/support/diagnose/health
+```
+
+关键安全默认值：`allow_sql=false`、`allow_log_search=false`，外部工具失败返回 gap evidence，不中断诊断。

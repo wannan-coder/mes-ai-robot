@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from models.support_diagnosis_models import DiagnosisResponse, InvestigationCase, SupportDiagnosisRequest
 from services.case_builder import CaseBuilder
-from services.evidence_store import EvidenceStore
-from services.historical_case_service import HistoricalCaseRetriever
+from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
+from services.historical_case_service import HistoricalCaseRetriever
 from tools.graphrag_locator import GraphRAGLocator
 from tools.houyi_query_templates import HouyiSQLVerifier
 from tools.log_search import LogSearchNode
@@ -21,33 +21,22 @@ class DiagnosisRuntime:
         synthesizer: DiagnosisSynthesizer | None = None,
     ) -> None:
         self.case_builder = case_builder or CaseBuilder()
-        self.historical_retriever = historical_retriever or HistoricalCaseRetriever()
-        self.graphrag_locator = graphrag_locator or GraphRAGLocator()
-        self.log_search_node = log_search_node or LogSearchNode()
-        self.houyi_verifier = houyi_verifier or HouyiSQLVerifier()
+        self.historical_retriever = historical_retriever
+        self.graphrag_locator = graphrag_locator
+        self.log_search_node = log_search_node
+        self.houyi_verifier = houyi_verifier
         self.synthesizer = synthesizer or DiagnosisSynthesizer()
 
     async def run(self, request: SupportDiagnosisRequest) -> DiagnosisResponse:
-        case = self.case_builder.build(request)
-        store = EvidenceStore()
-
-        if len(case.missing_slots) >= 3:
-            case.evidence = store.all()
-            return self.synthesizer.synthesize(case)
-
-        store.extend(self.historical_retriever.retrieve(case))
-        store.extend(await self.graphrag_locator.locate(case))
-        store.extend(await self.log_search_node.collect(case, request.options.allow_log_search))
-
-        template_name, params = self._houyi_template(case)
-        if template_name:
-            store.add(await self.houyi_verifier.execute_template(template_name, params, request.options.allow_sql))
-        elif request.options.allow_sql:
-            store.add_gap("Houyi", "No matching Houyi template for extracted entities")
-
-        case.evidence = store.all()
-        case.stage = "evidence_collected"
-        return self.synthesizer.synthesize(case)
+        runtime_graph = DiagnosisRuntimeGraph(
+            case_builder=self.case_builder,
+            historical_retriever=self.historical_retriever,
+            graphrag_locator=self.graphrag_locator,
+            log_search_node=self.log_search_node,
+            houyi_verifier=self.houyi_verifier,
+            synthesizer=self.synthesizer,
+        )
+        return await runtime_graph.run(request)
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str, dict] | tuple[None, dict]:
         if case.entities.get("patient_id"):

@@ -124,3 +124,16 @@ See `.env.example` for full list. Critical ones:
 python -m unittest tests.test_support_diagnosis_mvp
 python -m unittest discover tests
 ```
+
+### Support Diagnosis RuntimeGraph
+
+Support diagnosis is now orchestrated by `services/diagnosis_runtime_graph.py`. It uses LangGraph `StateGraph` when installed, with a same-node sequential fallback for local test environments. The graph nodes are case build, memory load, SQLite FTS knowledge retrieval, Graphify locate, log search, Houyi verify, synthesize, and persistence.
+
+Key files:
+- `services/diagnosis_store.py`: SQLite case/evidence/tool-call audit store
+- `services/knowledge_store.py`: SQLite FTS knowledge store
+- `tools/mcp_tool_registry.py`: generic MCP server/tool registry
+- `tools/graphify_client.py`: indexed Graphify graph.json client
+- `tools/log_search.py`: read-only log search wrapper with sanitization
+
+Run `python -m unittest discover tests` after changes.

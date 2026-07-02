@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+from typing import Any, TypedDict
+
+from models.support_diagnosis_models import DiagnosisResponse, Evidence, InvestigationCase, SupportDiagnosisRequest
+
+
+class DiagnosisState(TypedDict, total=False):
+    request: SupportDiagnosisRequest
+    case: InvestigationCase | None
+    memory_context: dict[str, Any]
+    knowledge_evidence: list[Evidence]
+    graph_evidence: list[Evidence]
+    log_evidence: list[Evidence]
+    sql_evidence: list[Evidence]
+    gaps: list[Evidence]
+    final_response: DiagnosisResponse | None

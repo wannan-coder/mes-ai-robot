@@ -7,6 +7,13 @@ from models.support_diagnosis_models import Evidence
 from tools.houyi_tool import HouyiTool, create_houyi_tool
 
 
+ALLOWED_TABLE_FIELDS: dict[str, set[str]] = {
+    "ace_patients_visit": {"id", "patients_id", "clinical_situation"},
+    "ace_patients_visit_order": {"id", "patient_id", "status", "create_time", "update_time", "diaphragm_code"},
+    "ace_patients": {"id", "name"},
+}
+
+
 @dataclass(frozen=True)
 class HouyiQueryTemplate:
     name: str
@@ -17,7 +24,18 @@ class HouyiQueryTemplate:
         missing = [key for key in self.required_params if key not in params or params[key] in (None, "")]
         if missing:
             raise ValueError(f"Missing template params: {', '.join(missing)}")
+        self._validate_identifiers(params)
         return self.sql.format(**params)
+
+    def _validate_identifiers(self, params: dict[str, Any]) -> None:
+        table = params.get("table")
+        if table is not None and table not in ALLOWED_TABLE_FIELDS:
+            raise ValueError(f"Table is not allowed: {table}")
+        allowed_fields = ALLOWED_TABLE_FIELDS.get(str(table), set()) if table else set().union(*ALLOWED_TABLE_FIELDS.values())
+        for key in ("field", "id_field"):
+            value = params.get(key)
+            if value is not None and value not in allowed_fields:
+                raise ValueError(f"Field is not allowed: {value}")
 
 
 TEMPLATES: dict[str, HouyiQueryTemplate] = {
@@ -58,9 +76,9 @@ class HouyiSQLVerifier:
             return Evidence(type="gap", source="Houyi", summary="Invalid Houyi template params", content={"error": str(exc)}, confidence=0.0)
 
         if not allow_sql:
-            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name, "sql_preview": sql}, confidence=0.0)
+            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name}, confidence=0.0)
 
         result = await self.houyi_tool.execute_safe_query(sql)
         if not result.get("success", False):
             return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution failed", content=result, confidence=0.0)
-        return Evidence(type="sql", source="Houyi", summary=f"Houyi template {template_name} executed", content=result, confidence=0.8)
+        return Evidence(type="sql", source="Houyi", summary=f"Houyi template {template_name} executed", content={"template": template_name, **result}, confidence=0.8)

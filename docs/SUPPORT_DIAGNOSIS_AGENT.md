@@ -1,11 +1,12 @@
 # 技术支持诊断 Agent
 
-`SupportDiagnosisAgent` 是技术支持诊断的新入口，内部通过 `DiagnosisRuntime` 串联 CaseBuilder、历史案例、GraphRAG、日志检索、Houyi 模板和诊断汇总节点。
+`SupportDiagnosisAgent` 是技术支持诊断的新入口，内部通过 `DiagnosisRuntimeGraph` 编排 CaseBuilder、记忆加载、SQLite FTS 知识库、Graphify、日志检索、Houyi MCP Registry 和诊断汇总节点。旧的 `OnlineIssueTroubleshootingAgent` 继续作为兼容入口。
 
 ## 接口
 
 ```http
 POST /api/support/diagnose
+GET /api/support/diagnose/health
 ```
 
 请求示例：
@@ -26,32 +27,89 @@ POST /api/support/diagnose
 ## Runtime 流程
 
 1. `CaseBuilder` 抽取时间窗口、业务 ID、traceId、错误类型、字段名等线索。
-2. `HistoricalCaseRetriever` 从 `data/historical_cases` 召回本地历史案例。
-3. `GraphRAGLocator` 调用 Graphify 定位候选代码、接口和表字段。
-4. `LogSearchNode` 在 `allow_log_search=true` 时检索日志；当前默认实现为 stub。
-5. `HouyiSQLVerifier` 在 `allow_sql=true` 时执行受控 SQL 模板。
-6. `DiagnosisSynthesizer` 聚合 evidence，输出摘要、置信度、缺失线索和下一步建议。
+2. `DiagnosisStore` 加载最近诊断上下文，作为轻量记忆。
+3. `HistoricalCaseRetriever` 优先查询 `KnowledgeStore` 的 SQLite FTS/BM25，失败时 fallback 到 `data/historical_cases` JSON 关键词打分。
+4. `GraphRAGLocator` 调用 Graphify 内存索引定位候选代码，并返回一跳邻居、source files、matched keywords。
+5. `LogSearchNode` 仅在 `allow_log_search=true` 时检索日志，结果进入 evidence 前会脱敏。
+6. `HouyiSQLVerifier` 仅在 `allow_sql=true` 时执行受控 SQL 模板；HouyiTool 优先走 `MCPToolRegistry`，再 fallback 到环境变量 stdio adapter。
+7. `DiagnosisSynthesizer` 聚合 evidence，输出摘要、置信度、缺失线索和下一步建议。
+8. `DiagnosisStore` 持久化 case、evidence 和工具调用审计数据。
 
-## Evidence 类型
+本地测试环境未安装 `langgraph` 时，`DiagnosisRuntimeGraph` 会使用同节点顺序 fallback；生产安装 `requirements.txt` 后使用 LangGraph `StateGraph`。
 
-- `historical_case`: 历史案例命中
-- `graph`: Graphify / GraphRAG 定位结果
-- `code`: 源码定位结果
-- `log`: 日志证据
-- `sql`: Houyi 只读模板结果
-- `jira`: Jira 信息
-- `gap`: 工具不可用、权限关闭或线索缺失
+## SQLite 知识库与记忆
+
+默认数据库：`data/diagnosis/diagnosis.db`。
+
+配置项：
+
+```text
+DIAGNOSIS_DB_PATH=./data/diagnosis/diagnosis.db
+KNOWLEDGE_DB_PATH=./data/diagnosis/diagnosis.db
+```
+
+当前 ingest 范围：`data/historical_cases/*.json`。启动 runtime 时会尝试将历史案例写入 `KnowledgeStore`。后续人工整理的 triage Markdown/Jira 摘要可以通过 `KnowledgeStore.upsert_document()` 写入。
+
+## MCP Registry
+
+示例 `.mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "houyimcp": {
+      "command": "C:/path/to/houyimcp.exe",
+      "env": {
+        "HOUYI_COOKIE": "${HOUYI_COOKIE}"
+      },
+      "tools": ["query_sql", "list_clusters"]
+    }
+  }
+}
+```
+
+配置项：
+
+```text
+MCP_CONFIG_PATH=./.mcp.json
+MCP_TOOL_TIMEOUT_SECONDS=30
+```
+
+不要提交真实 cookie/token。Health 接口只展示配置状态，不展示密钥。
+
+## Graphify 图谱
+
+- 当前业务代码图谱位于 `C:/Users/admin/workspace/AI-mes/graphify-out/graph.json`。
+- `GraphifyTool` 优先读取 `GRAPHIFY_GRAPH_PATH`；未配置时自动查找工作区根目录下的 `graphify-out/graph.json`。
+- 图谱基于 `code` 目录生成，包含 33541 个节点、116011 条边、915 个社区。
+- 当前实现使用本地 `graph.json` + 内存索引，不依赖 Neo4j/FalkorDB。
+
+## 日志检索
+
+配置项：
+
+```text
+LOG_SEARCH_BASE_URL=
+LOG_SEARCH_TOKEN=
+LOG_SEARCH_INDEX=
+LOG_SEARCH_TIME_FIELD=timestamp
+LOG_SEARCH_TRACE_FIELD=traceId
+```
+
+默认不访问日志平台。开启后只读查询，返回的 message/raw 会脱敏手机号、身份证、token、cookie、长密钥。
 
 ## 安全默认值
 
 - 默认不执行 Houyi SQL。
 - 默认不访问日志平台。
 - 默认不触发深度排查 skill。
-- Graphify / Houyi / 日志不可用时返回 evidence gap，不让主流程崩溃。
+- Houyi 仅允许 SQL 模板和表/字段白名单。
+- Graphify / Houyi / 日志 / 持久化不可用时返回 evidence gap，不让主流程崩溃。
 
 ## 维护命令
 
 ```powershell
 python -m unittest tests.test_support_diagnosis_mvp
 python -m unittest discover tests
+python -c "from api.main import app; print(app.title)"
 ```

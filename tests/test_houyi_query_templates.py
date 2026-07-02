@@ -29,6 +29,16 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual("sql", evidence.type)
         self.assertEqual(1, evidence.content["row_count"])
+        self.assertEqual("visit_by_patient_id", evidence.content["template"])
+
+    async def test_field_length_template_rejects_unlisted_field(self):
+        evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
+            "field_length_check",
+            {"table": "ace_patients_visit", "field": "password", "id_field": "id", "id_value": 1},
+            allow_sql=True,
+        )
+        self.assertEqual("gap", evidence.type)
+        self.assertIn("not allowed", evidence.content["error"])
 
 
 if __name__ == "__main__":
