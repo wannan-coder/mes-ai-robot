@@ -1,147 +1,178 @@
-# Python 实现 — LangGraph + FastAPI
+# MES 技术支持诊断 Agent
 
-基于 LangGraph StateGraph 的多Agent智能客服系统，Python原生实现。
+本项目是面向 MES 生产问题排查的技术支持诊断 Agent。当前主链路由 `SupportDiagnosisAgent + DiagnosisRuntimeGraph` 承载，支持从自然语言问题中抽取线索，结合历史案例、SQLite FTS 知识库、Graphify 代码图谱、可选日志检索和受控 Houyi SQL 模板，输出可追溯的诊断结论、证据、缺失线索和下一步建议。
 
-## 技术栈
+旧的 `/api/chat`、Supervisor、多 Agent 客服能力仍保留为兼容入口；新版技术支持诊断请优先使用 `/api/support/diagnose`。
 
-| 组件 | 技术 |
-|------|------|
-| Agent编排 | LangGraph StateGraph + MemorySaver |
-| HTTP框架 | FastAPI + Uvicorn |
-| LLM调用 | LangChain ChatOpenAI |
-| 向量检索 | FAISS |
-| 短期记忆 | Redis (aioredis) |
-| 追踪 | OpenTelemetry + Jaeger |
-| 协议 | MCP (JSON-RPC 2.0) |
+## 核心能力
+
+| 能力 | 当前实现 |
+|------|----------|
+| 自然语言诊断 | 从用户描述中抽取时间、traceId、业务 ID、接口、错误类型、字段名等线索 |
+| 诊断运行时 | `DiagnosisRuntimeGraph`，生产环境优先使用 LangGraph StateGraph，本地缺依赖时顺序 fallback |
+| 诊断记忆 | `DiagnosisStore` 持久化 case、evidence、tool_call，支持最近 case 和相似 case 召回 |
+| 知识库 | `KnowledgeStore` 使用 SQLite FTS5/BM25 检索历史案例和 Markdown 文档 |
+| 代码定位 | `GraphifyTool/GraphifyClient` 读取 `graphify-out/graph.json`，返回代码候选节点和邻居关系 |
+| 日志检索 | `LogSearchTool` 只读 adapter，默认关闭，开启后对日志内容脱敏 |
+| Houyi 验证 | `HouyiSQLVerifier` + SQL 模板白名单，默认关闭，可通过 MCP Registry 或 stdio adapter 接入 |
+| 健康检查 | `/api/support/diagnose/health` 与 `scripts/support_diagnosis_readiness.py` |
+| 兼容入口 | `OnlineIssueTroubleshootingAgent` 优先调用新版诊断链路，失败时回退旧逻辑 |
 
 ## 快速开始
 
-```bash
-# 安装依赖
+```powershell
 pip install -r requirements.txt
-
-# 配置环境变量
-cp .env.example .env
-# 编辑 .env 填入 OPENAI_API_KEY
-
-# 启动服务
+Copy-Item .env.example .env
 python -m api.main
 ```
 
-服务启动后访问 http://localhost:8000/docs 查看 Swagger UI。
+服务启动后访问：
 
-## 项目结构
+- Swagger UI：`http://localhost:8000/docs`
+- 服务健康检查：`http://localhost:8000/health`
+- 诊断健康检查：`http://localhost:8000/api/support/diagnose/health`
 
-```
-python-impl/
-├── agents/                     # Agent实现
-│   ├── supervisor.py           # Supervisor编排Agent（StateGraph核心）
-│   ├── intent_router.py        # 意图路由Agent
-│   ├── knowledge_rag.py        # RAG知识检索Agent
-│   ├── ticket_handler.py       # 工单处理Agent
-│   └── compliance_checker.py   # 合规审查Agent
-├── memory/                     # 三层记忆系统
-│   ├── working_memory.py       # 工作记忆（进程内存）
-│   ├── short_term.py           # 短期记忆（Redis，30min TTL）
-│   └── long_term.py            # 长期记忆（FAISS向量库）
-├── mcp/                        # MCP工具协议
-│   ├── mcp_server.py           # JSON-RPC 2.0服务端
-│   └── tools/                  # 工具定义
-├── tracing/                    # OpenTelemetry追踪
-│   └── otel_config.py          # 追踪配置 + Agent装饰器
-├── api/                        # FastAPI接口层
-│   └── main.py                 # REST API入口
-├── requirements.txt
-├── Dockerfile
-└── .env.example
+执行本地 readiness 检查：
+
+```powershell
+python scripts/support_diagnosis_readiness.py
 ```
 
-## 核心特性
-
-### Supervisor编排
-
-LangGraph StateGraph构建有向图，条件路由根据意图分发到不同Agent：
-
-```python
-graph.add_conditional_edges(
-    "supervisor_route",
-    route_to_agent,
-    {"knowledge_rag": "knowledge_rag", "ticket_handler": "ticket_handler"},
-)
-graph.add_edge("knowledge_rag", "compliance_check")
-graph.add_edge("compliance_check", "synthesize")
-```
-
-### RAG管线
-
-完整5步RAG流程：Query改写 → 向量检索(Top-5) → LLM重排序(Top-3) → 上下文注入 → 生成回答。
-
-### 两阶段合规审查
-
-1. **规则引擎**（<2ms）：敏感词匹配 + PII检测
-2. **LLM深度审查**（~600ms）：处理越权承诺、隐晦违规等规则无法覆盖的场景
-3. 高风险直接拦截不走LLM，LLM失败安全降级为通过
-
-### MCP工具
-
-4个已注册工具：
-- `order_query` — 订单查询
-- `knowledge_search` — 知识库搜索
-- `ticket_create` — 工单创建
-- `risk_check` — 风控检查
-
-## API接口
+## 主要接口
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
-| `/api/chat` | POST | 聊天 |
-| `/api/history/{session_id}` | GET | 对话历史 |
-| `/api/tools` | GET | MCP工具列表 |
-| `/api/tools/call` | POST | MCP工具调用 |
+| `/api/support/diagnose` | POST | 新版技术支持诊断入口 |
+| `/api/support/diagnose/health` | GET | 诊断链路健康检查 |
+| `/api/chat` | POST | 旧通用聊天/兼容入口 |
+| `/api/history/{session_id}` | GET | 旧聊天会话历史 |
+| `/api/tools` | GET | MCP 工具列表 |
+| `/api/tools/call` | POST | MCP 工具调用 |
 | `/api/metrics` | GET | 系统指标 |
-| `/health` | GET | 健康检查 |
+| `/health` | GET | 服务健康检查 |
 
-### 测试
+## 诊断请求示例
 
-```bash
-curl -X POST http://localhost:8000/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"user_id": "user_001", "message": "理财产品A的收益率是多少？"}'
+```powershell
+curl -X POST http://localhost:8000/api/support/diagnose `
+  -H "Content-Type: application/json" `
+  -d '{"message":"患者许欢提交重启订单报错，提示 Data too long for column clinical_situation","source":"chat","attachments":[],"options":{"allow_sql":false,"allow_log_search":false,"allow_deep_investigation":false}}'
 ```
 
-## Docker
+请求体核心字段：
 
-```bash
-docker build -t smart-cs-python .
-docker run -p 8000:8000 --env-file .env smart-cs-python
+| 字段 | 说明 |
+|------|------|
+| `message` | 用户自然语言问题，建议包含时间、业务 ID、traceId、接口、错误信息 |
+| `source` | 来源，例如 `chat`、`wechat`、`api` |
+| `attachments` | 预留字段，当前不做图片/OCR 解析 |
+| `options.allow_sql` | 是否允许执行受控 Houyi SQL 模板，默认 `false` |
+| `options.allow_log_search` | 是否允许访问日志检索 adapter，默认 `false` |
+| `options.allow_deep_investigation` | 深度排查预留开关，默认 `false` |
+
+响应重点字段：
+
+| 字段 | 说明 |
+|------|------|
+| `summary` | 诊断摘要 |
+| `confidence` | 置信度，取决于 evidence 完整度 |
+| `stage` | 当前诊断阶段，例如 `diagnosed`、`need_more_info` |
+| `evidence` | 历史 case、知识库、Graphify、日志、Houyi 或 gap 证据 |
+| `missing_slots` | 仍缺少的关键信息 |
+| `next_actions` | 建议技术支持继续补充或验证的动作 |
+
+## 运行流转
+
+```mermaid
+flowchart TD
+    U["用户自然语言问题"] --> API["POST /api/support/diagnose"]
+    API --> Agent["SupportDiagnosisAgent"]
+    Agent --> Runtime["DiagnosisRuntimeGraph"]
+    Runtime --> Case["CaseBuilder 抽取线索"]
+    Case --> Memory["DiagnosisStore 相似 case"]
+    Memory --> Knowledge["KnowledgeStore SQLite FTS"]
+    Knowledge --> Graph["GraphRAGLocator"]
+    Graph --> Graphify["Graphify 代码图谱"]
+    Graphify --> Log["LogSearchNode 可选日志"]
+    Log --> Houyi["HouyiSQLVerifier 可选 SQL"]
+    Houyi --> Synth["DiagnosisSynthesizer"]
+    Synth --> Persist["DiagnosisStore 持久化"]
+    Persist --> Resp["DiagnosisResponse"]
 ```
 
-## 技术支持诊断接口
+如果线索严重不足，Agent 会返回 `need_more_info`，提示用户补充时间、traceId、业务 ID、接口或完整错误信息。
 
-新增专用诊断接口：
+## 记忆与知识库
 
-```http
-POST /api/support/diagnose
+新版诊断链路主要使用诊断专用记忆，不深度依赖旧聊天记忆。
+
+| 类型 | 实现 | 用途 |
+|------|------|------|
+| 请求内状态 | `DiagnosisState` | 保存单次诊断流转中的 case 和 evidence |
+| 诊断长期记忆 | `DiagnosisStore` | 保存 `diagnosis_cases`、`diagnosis_evidence`、`diagnosis_tool_calls` |
+| 文档知识库 | `KnowledgeStore` | SQLite FTS5/BM25 检索历史案例和 Markdown 排障文档 |
+| 代码知识图谱 | Graphify `graph.json` | 定位代码节点、文件、邻居关系和候选排查路径 |
+| 旧聊天记忆 | `WorkingMemory`、`ShortTermMemory`、`LongTermMemory` | 服务 `/api/chat` 的通用聊天上下文 |
+
+## Graphify
+
+Graphify 图谱默认查找顺序：
+
+1. `GRAPHIFY_GRAPH_PATH`
+2. 工作区 `code/graphify-out/graph.json`
+3. 仓库根目录或工作区根目录下的 `graphify-out/graph.json`
+
+readiness 会检查关键节点是否存在，例如 `DiagnosisRuntimeGraph`、`KnowledgeStore`、`MCPToolRegistry`、`GraphifyClient`、`SupportDiagnosisAgent`。如果图谱存在但缺少新版关键节点，会标记为 `stale`，提示重新生成图谱。
+
+## 日志与 Houyi 安全边界
+
+- 默认 `allow_log_search=false`，不会访问日志平台。
+- 默认 `allow_sql=false`，不会执行 Houyi SQL。
+- 日志返回内容会进行手机号、身份证、token、cookie、长密钥脱敏。
+- Houyi SQL 必须命中白名单模板和表字段白名单。
+- Graphify、日志、Houyi、持久化不可用时会返回 gap evidence，不让主流程崩溃。
+
+## 前端现状
+
+`static/index.html` 当前是旧通用聊天测试页，调用 `/api/chat`，只支持文本输入和通用聊天响应展示。它不是新版诊断专用前端，也不会展示 `DiagnosisResponse.evidence`、`confidence`、`missing_slots`、`next_actions`。
+
+当前后端 `/api/support/diagnose` 已可通过 Swagger、curl 或其他 HTTP 客户端调用。图片输入和 OCR 解析尚未实现。
+
+## 目录结构
+
+```text
+api/                         # FastAPI 入口与路由
+agents/                      # Agent 入口、Supervisor、兼容 Agent
+models/                      # Pydantic / dataclass 数据模型
+services/                    # Runtime、诊断记忆、知识库、业务服务
+tools/                       # Graphify、日志、Houyi、MCP 等工具封装
+memory/                      # 旧通用聊天记忆组件
+data/                        # 本地诊断数据库与历史案例
+docs/                        # 诊断 Agent 文档
+static/                      # 旧聊天测试页面
+tests/                       # unittest 测试
+scripts/                     # readiness 和维护脚本
 ```
 
-请求体包含 `message`、`source`、`attachments` 和 `options`。`options.allow_sql`、`options.allow_log_search`、`options.allow_deep_investigation` 默认均为 `false`，因此第一版不会默认执行 Houyi SQL、日志检索或深度排查。
+## 常用验证命令
 
-示例：
-
-```bash
-curl -X POST http://localhost:8000/api/support/diagnose \
-  -H "Content-Type: application/json" \
-  -d '{"message":"患者许欢提交重启订单报错，提示 Data too long for column clinical_situation"}'
+```powershell
+python -m unittest discover tests
+python scripts/support_diagnosis_readiness.py
+python -c "from api.main import app; print(app.title)"
 ```
 
-## 技术支持诊断 Agent 上线增强
+专项测试：
 
-`/api/support/diagnose` 当前由 `SupportDiagnosisAgent -> DiagnosisRuntimeGraph` 承载，集成 SQLite 诊断记忆、SQLite FTS 知识库、Graphify 代码图谱、MCP Registry/Houyi、只读日志检索和 evidence 持久化。
-
-健康检查：
-
-```bash
-curl http://localhost:8000/api/support/diagnose/health
+```powershell
+python -m unittest tests.test_support_diagnosis_mvp
+python -m unittest tests.test_support_diagnosis_hardening
+python -m unittest tests.test_support_diagnosis_production_hardening
 ```
 
-关键安全默认值：`allow_sql=false`、`allow_log_search=false`，外部工具失败返回 gap evidence，不中断诊断。Graphify 默认读取 `code/graphify-out/graph.json`，可用 `python scripts/support_diagnosis_readiness.py` 验证 runtime、图谱关键节点、日志/MCP 配置状态。
+## 后续演进
+
+- 将 `static/index.html` 改造为诊断专用工作台，直接调用 `/api/support/diagnose`。
+- 增加 `case_id/session_id`，支持多轮补充线索后合并到同一个诊断 case。
+- 接入真实日志平台 adapter 或日志 MCP adapter。
+- 增加 Markdown、Jira、triage 报告批量 ingest 流程。
