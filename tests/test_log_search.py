@@ -4,6 +4,7 @@ import unittest
 
 from models.support_diagnosis_models import InvestigationCase
 from tools.log_search import LogHit, LogSearchNode, LogSearchTool
+from tools.log_search_adapter import FakeLogSearchAdapter
 from tools.sanitizer import sanitize_text
 
 
@@ -32,6 +33,20 @@ class LogSearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("gap", evidence[0].type)
         self.assertIn("not connected", evidence[0].summary)
 
+
+
+    async def test_adapter_receives_query_and_tool_sanitizes_hits(self):
+        adapter = FakeLogSearchAdapter([
+            LogHit(service="lc-pms", trace_id="trace-1", message="failed token=abcdefghijklmnopqrstuvwxyz1234567890", raw={"cookie": "sessionid=abcdefghijklmnopqrstuvwxyz1234567890"})
+        ])
+        tool = LogSearchTool(adapter=adapter)
+
+        hits = await tool.search("今天上午", ["clinical_situation"], trace_id="trace-1")
+
+        self.assertEqual("trace-1", adapter.queries[0].trace_id)
+        self.assertEqual(["clinical_situation"], adapter.queries[0].keywords)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz1234567890", hits[0].message)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz1234567890", hits[0].raw["cookie"])
 
 if __name__ == "__main__":
     unittest.main()

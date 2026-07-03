@@ -29,5 +29,25 @@ class DiagnosisStoreTest(unittest.TestCase):
             self.assertEqual(1, len(store.find_recent_cases()))
 
 
+
+    def test_search_similar_cases_returns_scored_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            matched = InvestigationCase(
+                case_id="case-matched",
+                user_input="patientId=1 Data too long clinical_situation",
+                symptom="restart order failed",
+                entities={"patient_id": "1", "field": "clinical_situation"},
+            )
+            unrelated = InvestigationCase(case_id="case-other", user_input="timeout while syncing", entities={"order_id": "9"})
+            store.save_case(matched, DiagnosisResponse(case_id=matched.case_id, summary="clinical_situation too long"))
+            store.save_case(unrelated, DiagnosisResponse(case_id=unrelated.case_id, summary="timeout"))
+
+            results = store.search_similar_cases("Data too long", {"field": "clinical_situation"}, limit=3)
+
+            self.assertEqual("case-matched", results[0]["case_id"])
+            self.assertIn("user_input", results[0]["matched_fields"])
+            self.assertGreater(results[0]["score"], 0)
+
 if __name__ == "__main__":
     unittest.main()

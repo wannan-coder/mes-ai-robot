@@ -6,6 +6,15 @@ from pathlib import Path
 from tools.graphify_client import GraphifyClient
 
 
+DEFAULT_REQUIRED_LABELS = [
+    "DiagnosisRuntimeGraph",
+    "KnowledgeStore",
+    "MCPToolRegistry",
+    "GraphifyClient",
+    "SupportDiagnosisAgent",
+]
+
+
 class GraphifyTool:
     """Graphify graph navigation tool for diagnosis evidence."""
 
@@ -16,6 +25,7 @@ class GraphifyTool:
     def _default_graph_path(self) -> str:
         tool_file = Path(__file__).resolve()
         candidates = [
+            tool_file.parents[2] / "graphify-out" / "graph.json",
             tool_file.parents[3] / "graphify-out" / "graph.json",
             tool_file.parents[1] / "graphify-out" / "graph.json",
             Path.cwd() / "graphify-out" / "graph.json",
@@ -101,6 +111,37 @@ class GraphifyTool:
 
     def get_stats(self) -> dict:
         return self._get_client().get_stats()
+
+    def check_required_nodes(self, required_labels: list[str] | None = None) -> dict:
+        labels = required_labels or DEFAULT_REQUIRED_LABELS
+        graph_path = Path(self.graph_path)
+        if not graph_path.exists():
+            return {
+                "status": "missing",
+                "graph_exists": False,
+                "graph_path_configured": bool(self.graph_path),
+                "required_nodes": {label: False for label in labels},
+            }
+        try:
+            stats = self.get_stats()
+            required_nodes = self._get_client().find_node_labels(labels)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "graph_exists": graph_path.exists(),
+                "graph_path_configured": bool(self.graph_path),
+                "required_nodes": {label: False for label in labels},
+                "error": str(exc),
+            }
+        missing = [label for label, present in required_nodes.items() if not present]
+        return {
+            "status": "ok" if not missing else "stale",
+            "graph_exists": True,
+            "graph_path_configured": bool(self.graph_path),
+            "required_nodes": required_nodes,
+            "missing_nodes": missing,
+            "stats": stats,
+        }
 
 
 def create_graphify_tool(graph_path: str | None = None) -> GraphifyTool:

@@ -144,4 +144,4 @@ curl -X POST http://localhost:8000/api/support/diagnose \
 curl http://localhost:8000/api/support/diagnose/health
 ```
 
-关键安全默认值：`allow_sql=false`、`allow_log_search=false`，外部工具失败返回 gap evidence，不中断诊断。
+关键安全默认值：`allow_sql=false`、`allow_log_search=false`，外部工具失败返回 gap evidence，不中断诊断。Graphify 默认读取 `code/graphify-out/graph.json`，可用 `python scripts/support_diagnosis_readiness.py` 验证 runtime、图谱关键节点、日志/MCP 配置状态。

@@ -47,5 +47,16 @@ class GraphifyIndexTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("VisitService.java", modules[0]["source_files"])
 
 
+
+    async def test_required_node_health_reports_stale_graph(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            graph_path = self._write_graph(Path(tmp))
+            health = GraphifyTool(str(graph_path)).check_required_nodes(["clinical_situation_handler", "DiagnosisRuntimeGraph"])
+
+            self.assertEqual("stale", health["status"])
+            self.assertTrue(health["required_nodes"]["clinical_situation_handler"])
+            self.assertFalse(health["required_nodes"]["DiagnosisRuntimeGraph"])
+            self.assertIn("DiagnosisRuntimeGraph", health["missing_nodes"])
+
 if __name__ == "__main__":
     unittest.main()

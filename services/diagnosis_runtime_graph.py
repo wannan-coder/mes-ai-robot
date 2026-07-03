@@ -49,12 +49,14 @@ class DiagnosisRuntimeGraph:
         self.synthesizer = synthesizer or DiagnosisSynthesizer()
         self.diagnosis_store = diagnosis_store or DiagnosisStore()
         self._graph = self._build_graph()
+        self.backend = "langgraph" if StateGraph is not None else "sequential"
 
     async def run(self, request: SupportDiagnosisRequest) -> DiagnosisResponse:
         state: DiagnosisState = {
             "request": request,
             "case": None,
             "memory_context": {},
+            "memory_evidence": [],
             "knowledge_evidence": [],
             "graph_evidence": [],
             "log_evidence": [],
@@ -97,11 +99,20 @@ class DiagnosisRuntimeGraph:
         return {"case": case}
 
     async def _memory_load(self, state: DiagnosisState) -> DiagnosisState:
+        case = self._case(state)
         try:
             recent_cases = self.diagnosis_store.find_recent_cases(limit=5)
-            return {"memory_context": {"recent_cases": recent_cases}}
+            similar_cases = self.diagnosis_store.search_similar_cases(case.user_input, case.entities, limit=5)
+            return {
+                "memory_context": {"recent_cases": recent_cases, "similar_cases": similar_cases},
+                "memory_evidence": [self._similar_case_evidence(item) for item in similar_cases],
+            }
         except Exception as exc:
-            return {"memory_context": {}, "gaps": [*state.get("gaps", []), self._gap("Memory", "Diagnosis memory unavailable", exc)]}
+            return {
+                "memory_context": {},
+                "memory_evidence": [],
+                "gaps": [*state.get("gaps", []), self._gap("Memory", "Diagnosis memory unavailable", exc)],
+            }
 
     async def _knowledge_retrieve(self, state: DiagnosisState) -> DiagnosisState:
         case = self._case(state)
@@ -134,6 +145,7 @@ class DiagnosisRuntimeGraph:
     async def _synthesize(self, state: DiagnosisState) -> DiagnosisState:
         case = self._case(state)
         store = EvidenceStore()
+        store.extend(state.get("memory_evidence", []))
         store.extend(state.get("knowledge_evidence", []))
         store.extend(state.get("graph_evidence", []))
         store.extend(state.get("log_evidence", []))
@@ -181,6 +193,22 @@ class DiagnosisRuntimeGraph:
 
     def _gap(self, source: str, summary: str, exc: Exception) -> Evidence:
         return Evidence(type="gap", source=source, summary=summary, content={"error": str(exc)}, confidence=0.0)
+
+    def _similar_case_evidence(self, item: dict[str, Any]) -> Evidence:
+        supports = [str(value) for value in item.get("matched_fields", []) if value]
+        return Evidence(
+            type="historical_case",
+            source="DiagnosisMemory",
+            summary=str(item.get("summary") or "Similar diagnosis case found"),
+            content={
+                "case_id": item.get("case_id"),
+                "score": item.get("score"),
+                "updated_at": item.get("updated_at"),
+                "matched_fields": item.get("matched_fields", []),
+            },
+            supports=supports,
+            confidence=min(0.85, max(0.45, float(item.get("score", 1)) / 10.0)),
+        )
 
     def _ingest_default_knowledge(self) -> None:
         try:

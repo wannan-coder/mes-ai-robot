@@ -96,6 +96,14 @@ class GraphifyClient:
             "communities": len(set(d.get("community", -1) for _, d in graph.nodes(data=True))),
         }
 
+
+    def has_node_label(self, label: str) -> bool:
+        self._load_graph()
+        label_lower = label.lower()
+        return any(node.label.lower() == label_lower for node in self._nodes_cache.values())
+
+    def find_node_labels(self, labels: list[str]) -> dict[str, bool]:
+        return {label: self.has_node_label(label) for label in labels}
     def find_nodes_by_keyword(self, keyword: str, file_type: str | None = None, limit: int = 50) -> list[GraphNode]:
         graph = self._load_graph()
         keyword_lower = keyword.lower()

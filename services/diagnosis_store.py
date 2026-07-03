@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
@@ -187,6 +188,49 @@ class DiagnosisStore:
             ).fetchall()
             return [dict(row) for row in rows]
 
+
+    def search_similar_cases(self, query: str, entities: dict[str, str] | None = None, limit: int = 5) -> list[dict[str, Any]]:
+        self.init_schema()
+        tokens = self._similarity_tokens(query, entities or {})
+        if not tokens:
+            return []
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT case_id, user_input, symptom, entities_json, response_json, updated_at
+                FROM diagnosis_cases
+                ORDER BY updated_at DESC
+                LIMIT 200
+                """
+            ).fetchall()
+        scored: list[dict[str, Any]] = []
+        for row in rows:
+            row_dict = dict(row)
+            fields = {
+                "user_input": row_dict.get("user_input") or "",
+                "symptom": row_dict.get("symptom") or "",
+                "entities": row_dict.get("entities_json") or "",
+                "response": row_dict.get("response_json") or "",
+            }
+            matched_fields = []
+            score = 0
+            for field, text in fields.items():
+                text_lower = str(text).lower()
+                matches = sum(1 for token in tokens if token in text_lower)
+                if matches:
+                    matched_fields.append(field)
+                    score += matches
+            if score <= 0:
+                continue
+            scored.append({
+                "case_id": row_dict["case_id"],
+                "summary": self._response_summary(row_dict.get("response_json")) or row_dict.get("symptom") or row_dict.get("user_input"),
+                "matched_fields": matched_fields,
+                "updated_at": row_dict.get("updated_at"),
+                "score": score,
+            })
+        scored.sort(key=lambda item: (item["score"], item.get("updated_at") or ""), reverse=True)
+        return scored[:limit]
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path)
@@ -207,3 +251,20 @@ class DiagnosisStore:
             "confidence": row["confidence"],
             "created_at": row["created_at"],
         }
+
+    def _similarity_tokens(self, query: str, entities: dict[str, str]) -> list[str]:
+        raw_parts = [query, *[str(value) for value in entities.values() if value]]
+        tokens = re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]+", " ".join(raw_parts).lower())
+        cleaned = [token for token in tokens if len(token) >= 2]
+        return list(dict.fromkeys(cleaned))[:16]
+
+    def _response_summary(self, response_json: str | None) -> str:
+        if not response_json:
+            return ""
+        try:
+            data = json.loads(response_json)
+        except json.JSONDecodeError:
+            return ""
+        if isinstance(data, dict):
+            return str(data.get("summary") or "")
+        return ""

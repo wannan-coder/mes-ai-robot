@@ -9,6 +9,7 @@ class DiagnosisState(TypedDict, total=False):
     request: SupportDiagnosisRequest
     case: InvestigationCase | None
     memory_context: dict[str, Any]
+    memory_evidence: list[Evidence]
     knowledge_evidence: list[Evidence]
     graph_evidence: list[Evidence]
     log_evidence: list[Evidence]

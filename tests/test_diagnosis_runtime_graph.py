@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from models.support_diagnosis_models import Evidence, SupportDiagnosisRequest
+from models.support_diagnosis_models import DiagnosisResponse, Evidence, InvestigationCase, SupportDiagnosisRequest
 from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_store import DiagnosisStore
 from services.knowledge_store import KnowledgeStore
@@ -109,6 +109,30 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         ))
 
         self.assertTrue(any(item.source == "DiagnosisStore" for item in response.evidence))
+
+
+
+    async def test_runtime_exposes_backend_name(self):
+        runtime = self._runtime()
+
+        self.assertIn(runtime.backend, {"langgraph", "sequential"})
+
+    async def test_similar_case_memory_becomes_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            previous = InvestigationCase(
+                case_id="case-memory",
+                user_input="patientId=54748 Data too long clinical_situation",
+                entities={"patient_id": "54748", "field": "clinical_situation"},
+            )
+            store.save_case(previous, DiagnosisResponse(case_id=previous.case_id, summary="历史诊断命中 clinical_situation 长度超限"))
+            runtime = self._runtime(diagnosis_store=store)
+
+            response = await runtime.run(SupportDiagnosisRequest(
+                message="今天上午 patientId=54748 报错 Data too long for column clinical_situation"
+            ))
+
+            self.assertTrue(any(item.source == "DiagnosisMemory" for item in response.evidence))
 
 
 class SupportDiagnosisPersistenceTest(unittest.IsolatedAsyncioTestCase):

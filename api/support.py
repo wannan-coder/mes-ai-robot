@@ -8,6 +8,7 @@ from fastapi import APIRouter
 
 from agents.support_diagnosis import SupportDiagnosisAgent
 from models.support_diagnosis_models import DiagnosisResponse, SupportDiagnosisRequest
+from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_store import DiagnosisStore
 from services.knowledge_store import KnowledgeStore
 from tools.graphify_tool import create_graphify_tool
@@ -26,7 +27,10 @@ async def diagnose(request: SupportDiagnosisRequest) -> DiagnosisResponse:
 async def diagnose_health() -> dict[str, Any]:
     diagnosis_store = DiagnosisStore()
     knowledge_store = KnowledgeStore()
-    graph_path = Path(os.getenv("GRAPHIFY_GRAPH_PATH") or create_graphify_tool().graph_path)
+    runtime_graph = DiagnosisRuntimeGraph(auto_ingest=False)
+    graphify_tool = create_graphify_tool()
+    graph_path = Path(os.getenv("GRAPHIFY_GRAPH_PATH") or graphify_tool.graph_path)
+    graphify_health = graphify_tool.check_required_nodes()
     log_tool = LogSearchTool()
     mcp_registry = MCPToolRegistry()
     mcp_health = mcp_registry.health()
@@ -43,9 +47,14 @@ async def diagnose_health() -> dict[str, Any]:
             "db_path_configured": bool(os.getenv("KNOWLEDGE_DB_PATH") or os.getenv("DIAGNOSIS_DB_PATH")),
             "exists": knowledge_store.db_path.exists(),
         },
+        "runtime": {
+            "backend": runtime_graph.backend,
+            "langgraph_available": runtime_graph.backend == "langgraph",
+        },
         "graphify": {
             "configured": bool(graph_path),
             "graph_exists": graph_path.exists(),
+            **graphify_health,
         },
         "mcp_registry": {
             "configured_servers": sorted(mcp_health.keys()),
@@ -53,6 +62,7 @@ async def diagnose_health() -> dict[str, Any]:
         },
         "log_search": {
             "configured": log_tool.configured,
+            "adapter": type(log_tool.adapter).__name__,
             "base_url_configured": bool(os.getenv("LOG_SEARCH_BASE_URL")),
             "index_configured": bool(os.getenv("LOG_SEARCH_INDEX")),
         },

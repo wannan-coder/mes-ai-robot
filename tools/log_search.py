@@ -1,22 +1,8 @@
 from __future__ import annotations
 
-import os
-from dataclasses import dataclass, field
-from typing import Any
-
-import httpx
-
 from models.support_diagnosis_models import Evidence, InvestigationCase
+from tools.log_search_adapter import ConfigurableHttpLogSearchAdapter, LogHit, LogSearchAdapter, LogSearchQuery
 from tools.sanitizer import sanitize_dict, sanitize_text
-
-
-@dataclass(frozen=True)
-class LogHit:
-    service: str
-    trace_id: str = ""
-    timestamp: str = ""
-    message: str = ""
-    raw: dict[str, Any] = field(default_factory=dict)
 
 
 class LogSearchTool:
@@ -26,17 +12,21 @@ class LogSearchTool:
         token: str | None = None,
         index: str | None = None,
         timeout_seconds: float = 10,
+        adapter: LogSearchAdapter | None = None,
     ) -> None:
-        self.base_url = base_url if base_url is not None else os.getenv("LOG_SEARCH_BASE_URL", "")
-        self.token = token if token is not None else os.getenv("LOG_SEARCH_TOKEN", "")
-        self.index = index if index is not None else os.getenv("LOG_SEARCH_INDEX", "")
-        self.time_field = os.getenv("LOG_SEARCH_TIME_FIELD", "timestamp")
-        self.trace_field = os.getenv("LOG_SEARCH_TRACE_FIELD", "traceId")
-        self.timeout_seconds = timeout_seconds
+        self.adapter = adapter or ConfigurableHttpLogSearchAdapter(
+            base_url=base_url,
+            token=token,
+            index=index,
+            timeout_seconds=timeout_seconds,
+        )
+        self.base_url = getattr(self.adapter, "base_url", "")
+        self.token = getattr(self.adapter, "token", "")
+        self.index = getattr(self.adapter, "index", "")
 
     @property
     def configured(self) -> bool:
-        return bool(self.base_url and self.token and self.index)
+        return bool(getattr(self.adapter, "configured", False))
 
     async def search(
         self,
@@ -48,32 +38,24 @@ class LogSearchTool:
     ) -> list[LogHit]:
         if not self.configured:
             return []
-        payload = {
-            "index": self.index,
-            "time_window": time_window,
-            "keywords": keywords,
-            "service": service,
-            "trace_id": trace_id,
-            "limit": min(limit, 100),
-        }
-        headers = {"Authorization": f"Bearer {self.token}"}
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            response = await client.post(self.base_url.rstrip("/") + "/search", json=payload, headers=headers)
-            response.raise_for_status()
-            data = response.json()
-        rows = data.get("hits", data if isinstance(data, list) else [])
-        hits: list[LogHit] = []
-        for row in rows[:limit]:
-            if not isinstance(row, dict):
-                continue
-            hits.append(LogHit(
-                service=sanitize_text(row.get("service") or service or ""),
-                trace_id=sanitize_text(row.get("trace_id") or row.get(self.trace_field) or trace_id or ""),
-                timestamp=sanitize_text(row.get("timestamp") or row.get(self.time_field) or ""),
-                message=sanitize_text(row.get("message") or row.get("msg") or "")[:500],
-                raw=sanitize_dict({key: value for key, value in row.items() if key not in {"message", "msg"}}),
-            ))
-        return hits
+        query = LogSearchQuery(
+            time_window=time_window,
+            keywords=keywords,
+            service=service,
+            trace_id=trace_id,
+            limit=limit,
+        )
+        hits = await self.adapter.search(query)
+        return [self._sanitize_hit(hit, service=service, trace_id=trace_id) for hit in hits[:limit]]
+
+    def _sanitize_hit(self, hit: LogHit, service: str | None = None, trace_id: str | None = None) -> LogHit:
+        return LogHit(
+            service=sanitize_text(hit.service or service or ""),
+            trace_id=sanitize_text(hit.trace_id or trace_id or ""),
+            timestamp=sanitize_text(hit.timestamp or ""),
+            message=sanitize_text(hit.message or "")[:500],
+            raw=sanitize_dict(hit.raw),
+        )
 
 
 class LogSearchNode:
