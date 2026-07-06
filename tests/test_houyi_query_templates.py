@@ -6,7 +6,11 @@ from tools.houyi_query_templates import HouyiSQLVerifier
 
 
 class FakeHouyiTool:
+    def __init__(self):
+        self.sql = ""
+
     async def execute_safe_query(self, sql, cluster_name=None):
+        self.sql = sql
         return {"success": True, "data": [{"id": 1}], "row_count": 1, "cluster": "MES"}
 
 
@@ -75,6 +79,30 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual("gap", evidence.type)
         self.assertEqual("sql_auth_failed", evidence.content["reason_code"])
+
+    async def test_visit_field_length_by_patient_id_template(self):
+        tool = FakeHouyiTool()
+        evidence = await HouyiSQLVerifier(tool).execute_template(
+            "visit_field_length_by_patient_id",
+            {"patient_id": 73657, "field": "clinical_situation"},
+            allow_sql=True,
+        )
+
+        self.assertEqual("sql", evidence.type)
+        self.assertEqual("visit_field_length_by_patient_id", evidence.content["template"])
+        self.assertIn("CHAR_LENGTH(clinical_situation)", tool.sql)
+        self.assertIn("patients_id = 73657", tool.sql)
+
+    async def test_visit_field_length_by_visit_id_template(self):
+        tool = FakeHouyiTool()
+        evidence = await HouyiSQLVerifier(tool).execute_template(
+            "visit_field_length_by_visit_id",
+            {"visit_id": 217819, "field": "clinical_situation"},
+            allow_sql=True,
+        )
+
+        self.assertEqual("sql", evidence.type)
+        self.assertIn("id = 217819", tool.sql)
 
 
 if __name__ == "__main__":

@@ -39,21 +39,41 @@ class LogSearchPlanner:
             )
         if not time_window.raw:
             time_window = TimeWindow(raw="最近2小时", confidence="low")
+        api_names = self._api_names(case)
+        business_terms = self._business_terms(case)
         if service and keywords:
+            mode = "service_api_keyword" if api_names else "service_keyword"
             return LogSearchPlan(
-                mode="service_keyword",
+                mode=mode,
                 time_window=time_window,
                 service=service,
+                api_names=api_names,
+                business_terms=business_terms,
                 keywords=keywords,
                 fields=fields,
+                search_fields=fields,
                 limit=50,
-                reason="service candidate and error keywords are available",
+                reason="service candidate and api/error keywords are available" if api_names else "service candidate and error keywords are available",
+            )
+        if business_terms and keywords:
+            return LogSearchPlan(
+                mode="business_keyword",
+                time_window=time_window,
+                business_terms=business_terms,
+                keywords=keywords,
+                fields=fields,
+                search_fields=fields,
+                limit=50,
+                reason="business anchor and error keywords are available",
             )
         return LogSearchPlan(
             mode="keyword_time",
             time_window=time_window,
+            api_names=api_names,
+            business_terms=business_terms,
             keywords=keywords,
             fields=fields,
+            search_fields=fields,
             limit=50,
             reason="using bounded time window and error keywords",
         )
@@ -77,6 +97,7 @@ class LogSearchPlanner:
         if case.clues:
             values.extend(item.value for item in case.clues.error_keywords)
             values.extend(item.value for item in case.clues.fields)
+            values.extend(item.value for item in case.clues.api_names)
         values.extend(value for value in (case.entities.get("error_type"), case.entities.get("field")) if value)
         parts: list[str] = []
         for value in values:
@@ -94,3 +115,24 @@ class LogSearchPlanner:
             return case.clues.service_candidates[0].value
         value = case.entities.get("service")
         return str(value) if value else None
+
+    def _api_names(self, case: InvestigationCase) -> list[str]:
+        values: list[str] = []
+        if case.clues:
+            values.extend(item.value for item in case.clues.api_names)
+        if case.entities.get("api_name"):
+            values.append(str(case.entities["api_name"]))
+        return list(dict.fromkeys(values))[:8]
+
+    def _business_terms(self, case: InvestigationCase) -> list[str]:
+        values: list[str] = []
+        for key in ("patient_id", "order_id", "visit_id", "work_order_id", "task_id"):
+            value = case.entities.get(key)
+            if value:
+                values.append(str(value))
+        if case.clues:
+            for key in ("patient_id", "order_id", "visit_id", "work_order_id"):
+                clue = getattr(case.clues, key, None)
+                if clue:
+                    values.append(clue.value)
+        return list(dict.fromkeys(values))[:8]

@@ -8,6 +8,8 @@ from models.support_diagnosis_models import ClueValue, ExtractedClues, Investiga
 class CaseBuilder:
     JIRA_PATTERN = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
     API_PATTERN = re.compile(r"/[A-Za-z0-9_./{}:-]+")
+    SERVICE_PATTERN = re.compile(r"\b(?:ares|ops|mes|dentalx|applog)[-][A-Za-z0-9-]+\b", re.IGNORECASE)
+    API_NAME_PATTERN = re.compile(r"\b[a-z][A-Za-z0-9]*(?:[A-Z][A-Za-z0-9]*)+\b")
     TIME_PATTERNS = [
         re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?:\s*[~-]\s*\d{1,2}:\d{2})?"),
         re.compile(r"\d{1,2}:\d{2}\s*[~-]\s*\d{1,2}:\d{2}"),
@@ -29,7 +31,13 @@ class CaseBuilder:
         "MysqlDataTruncation", "Data too long", "Error updating database", "Exception",
         "timeout", "failed", "报错", "异常", "失败", "超时", "状态不一致",
     ]
-    FIELD_PATTERN = re.compile(r"\b[a-z][a-z0-9_]{3,}\b")
+    FIELD_PATTERN = re.compile(r"\b[a-z][A-Za-z0-9_]*(?:\.[a-zA-Z][A-Za-z0-9_]*)?\b")
+    FIELD_ALIASES = {
+        "baseinfo.clinicalsituation": "clinical_situation",
+        "clinicalSituation".lower(): "clinical_situation",
+        "clinical_situation": "clinical_situation",
+    }
+    LOG_PATH_PREFIXES = ("fields.", "kubernetes.", "json.", "labels.")
 
     def build(self, request: SupportDiagnosisRequest) -> InvestigationCase:
         text = request.message or ""
@@ -52,6 +60,16 @@ class CaseBuilder:
         if api_paths:
             entities["api_path"] = api_paths[0]
 
+        services = self._extract_services(text)
+        if services:
+            entities["service"] = services[0]
+
+        api_names = self._extract_api_names(text)
+        if api_names:
+            entities["api_name"] = api_names[0]
+            if len(api_names) > 1:
+                entities["api_names"] = ", ".join(api_names[:8])
+
         error_keywords = [keyword for keyword in self.ERROR_KEYWORDS if keyword.lower() in text.lower()]
         if error_keywords:
             entities["error_type"] = ", ".join(error_keywords)
@@ -65,7 +83,7 @@ class CaseBuilder:
         missing = self._missing_slots(text, entities, time_window)
         symptom = text.strip()[:500] if text.strip() else ""
 
-        clues = self._build_clues(entities, time_window, error_keywords, fields, api_paths)
+        clues = self._build_clues(entities, time_window, error_keywords, fields, api_paths, services, api_names)
 
         return InvestigationCase(
             source=request.source,
@@ -104,17 +122,51 @@ class CaseBuilder:
         return value.strip().strip("`'\"").rstrip(".,，。;；:：)】]")
 
     def _extract_fields(self, text: str) -> list[str]:
-        ignored = {"traceid", "requestid", "patientid", "orderid", "visitid", "mysql", "data", "column", "for"}
+        ignored = {
+            "traceid", "requestid", "patientid", "orderid", "visitid", "mysql", "data", "column", "for",
+            "timeout", "threshold", "applog", "ares", "api",
+        }
         fields = []
         for value in self.FIELD_PATTERN.findall(text):
             lower = value.lower()
             if lower in ignored or lower.isdigit():
                 continue
-            if "_" in value or lower in {"clinicalsituation"}:
+            if any(lower.startswith(prefix) for prefix in self.LOG_PATH_PREFIXES):
+                continue
+            normalized = self.FIELD_ALIASES.get(lower)
+            if normalized:
+                fields.append(normalized)
+                continue
+            if "_" in value and "." not in value:
                 fields.append(value)
         if "clinicalSituation" in text and "clinicalSituation" not in fields:
-            fields.insert(0, "clinicalSituation")
+            fields.insert(0, "clinical_situation")
         return list(dict.fromkeys(fields))
+
+    def _extract_services(self, text: str) -> list[str]:
+        services = [match.group(0) for match in self.SERVICE_PATTERN.finditer(text)]
+        normalized = []
+        for service in services:
+            value = service.strip().lower()
+            if value.startswith("applog_"):
+                value = value.removeprefix("applog_")
+            normalized.append(value)
+        return list(dict.fromkeys(normalized))
+
+    def _extract_api_names(self, text: str) -> list[str]:
+        ignored = {
+            "patientId", "traceId", "requestId", "orderId", "visitId", "Data", "Exception",
+            "clinicalSituation",
+        }
+        names = []
+        for match in self.API_NAME_PATTERN.finditer(text):
+            value = match.group(0)
+            if value in ignored:
+                continue
+            if value.lower().endswith("id"):
+                continue
+            names.append(value)
+        return list(dict.fromkeys(names))
 
     def _missing_slots(self, text: str, entities: dict[str, str], time_window: str) -> list[str]:
         missing = []
@@ -133,6 +185,8 @@ class CaseBuilder:
         error_keywords: list[str],
         fields: list[str],
         api_paths: list[str],
+        services: list[str],
+        api_names: list[str],
     ) -> ExtractedClues:
         clues = ExtractedClues(
             time_window=TimeWindow(raw=time_window, confidence="high" if time_window else "low"),
@@ -152,6 +206,19 @@ class CaseBuilder:
         clues.api_paths = [
             ClueValue(value=value, source="rule", confidence="high", reason="matched api path")
             for value in api_paths
+        ]
+        clues.service_candidates = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched service candidate")
+            for value in services
+        ]
+        clues.api_names = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched api or method name")
+            for value in api_names
+        ]
+        raw_values = [*services, *api_names]
+        clues.raw_terms = [
+            ClueValue(value=value, source="rule", confidence="medium", reason="matched raw search term")
+            for value in list(dict.fromkeys(raw_values))
         ]
         if entities.get("trace_id") and entities.get("patient_id") == entities.get("trace_id"):
             clues.warnings.append("trace_id equals patient_id; verify user supplied a real trace identifier")

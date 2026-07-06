@@ -44,9 +44,13 @@ class NoHitLogNode:
 class SpyHouyiVerifier:
     def __init__(self):
         self.called = False
+        self.template_name = ""
+        self.params = {}
 
     async def execute_template(self, template_name, params, allow_sql=False):
         self.called = True
+        self.template_name = template_name
+        self.params = params
         return Evidence(type="sql", source="Houyi", summary="verified")
 
 
@@ -86,7 +90,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], response.evidence)
         self.assertFalse(log.called)
 
-    async def test_evidence_from_history_and_graph_gives_high_confidence(self):
+    async def test_evidence_from_history_and_graph_without_direct_evidence_is_medium(self):
         log = SpyLogNode()
         houyi = SpyHouyiVerifier()
         runtime = self._runtime(log_search_node=log, houyi_verifier=houyi)
@@ -95,7 +99,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             message="今天上午 patientId=54748 重启订单报错 Data too long for column clinical_situation"
         ))
 
-        self.assertEqual("high", response.confidence)
+        self.assertEqual("medium", response.confidence)
         self.assertFalse(log.called)
         self.assertFalse(houyi.called)
 
@@ -189,6 +193,33 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("当前 patientId:1", response.summary)
             self.assertTrue(any(item.content.get("reason_code") == "log_no_hits" for item in response.evidence if item.source == "LogSearch"))
             self.assertIn("重新检索日志", " ".join(response.next_actions))
+
+    async def test_patient_field_uses_houyi_field_length_template(self):
+        houyi = SpyHouyiVerifier()
+        runtime = self._runtime(houyi_verifier=houyi)
+
+        await runtime.run(SupportDiagnosisRequest(
+            message="最近 patientId:73657 clinical_situation 字段长度核对",
+            options={"allow_sql": True},
+        ))
+
+        self.assertTrue(houyi.called)
+        self.assertEqual("visit_field_length_by_patient_id", houyi.template_name)
+        self.assertEqual("clinical_situation", houyi.params["field"])
+        self.assertEqual("73657", houyi.params["patient_id"])
+
+    async def test_timeout_without_business_anchor_marks_houyi_not_applicable(self):
+        runtime = self._runtime(log_search_node=NoHitLogNode())
+
+        response = await runtime.run(SupportDiagnosisRequest(
+            message="今天上午 ares-api 请求门诊流水号接口 generateRegisterNo 超时，提示 timeout threshold 10 sec",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        self.assertTrue(any(
+            item.source == "Houyi" and item.content.get("reason_code") == "sql_template_not_applicable"
+            for item in response.evidence
+        ))
 
 
 class SupportDiagnosisPersistenceTest(unittest.IsolatedAsyncioTestCase):

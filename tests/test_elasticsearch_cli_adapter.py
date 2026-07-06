@@ -49,6 +49,32 @@ class FakeEsRunner:
         return 1, "", "unexpected"
 
 
+class FailingSearchRunner(FakeEsRunner):
+    async def run(self, args, input_text=None, timeout_seconds=30):
+        self.calls.append(args)
+        command = " ".join(args)
+        if "indices list" in command:
+            return 0, json.dumps({"success": True, "indices": [{"index": "applog_ares-api_2026-07-06"}]}), ""
+        if "indices mappings" in command:
+            return 0, json.dumps({
+                "success": True,
+                "mappings": {
+                    "applog_ares-api_2026-07-06": {
+                        "mappings": {
+                            "properties": {
+                                "@timestamp": {"type": "date"},
+                                "fields": {"properties": {"app": {"type": "keyword"}}},
+                                "rest_message": {"type": "text"},
+                            }
+                        }
+                    }
+                },
+            }), ""
+        if "search query" in command:
+            return 0, json.dumps({"success": False, "error": "unknown query [query]"}), ""
+        return 1, "", "unexpected"
+
+
 class ElasticsearchCliAdapterTest(unittest.IsolatedAsyncioTestCase):
     async def test_discovers_fields_and_searches_logs(self):
         adapter = ElasticsearchCliLogSearchAdapter(
@@ -72,6 +98,43 @@ class ElasticsearchCliAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("traceId", adapter.profile.trace_field)
         self.assertEqual("serviceName", adapter.profile.service_field)
         self.assertEqual("message", adapter.profile.message_field)
+
+    async def test_build_query_returns_inner_query_body(self):
+        adapter = ElasticsearchCliLogSearchAdapter(
+            cli_path="es-cli",
+            instance="aliyun-ops-es-applog-prod",
+            runner=FakeEsRunner(),
+        )
+
+        await adapter.search(LogSearchQuery(time_window="今天上午", keywords=["timeout"], limit=5))
+        search_call = [call for call in adapter.runner.calls if "search" in call and "query" in call][-1]
+        query_json = search_call[search_call.index("--query") + 1]
+        body = json.loads(query_json)
+
+        self.assertIn("bool", body)
+        self.assertNotIn("query", body)
+
+    async def test_success_false_is_reported_as_query_failure(self):
+        adapter = ElasticsearchCliLogSearchAdapter(
+            cli_path="es-cli",
+            instance="aliyun-ops-es-applog-prod",
+            runner=FailingSearchRunner(),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "unknown query"):
+            await adapter.search(LogSearchQuery(time_window="今天上午", keywords=["timeout"], limit=5))
+
+    async def test_discovers_real_applog_field_candidates(self):
+        adapter = ElasticsearchCliLogSearchAdapter(
+            cli_path="es-cli",
+            instance="aliyun-ops-es-applog-prod",
+            runner=FailingSearchRunner(),
+        )
+
+        profile = await adapter.discover_profile()
+
+        self.assertEqual("fields.app", profile.service_field)
+        self.assertEqual("rest_message", profile.message_field)
 
 
 if __name__ == "__main__":

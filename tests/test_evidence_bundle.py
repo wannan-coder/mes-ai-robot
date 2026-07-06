@@ -14,6 +14,8 @@ class EvidenceBundleTest(unittest.TestCase):
             clues=ExtractedClues(
                 time_window=TimeWindow(raw="今天上午", confidence="high"),
                 patient_id=ClueValue(value="4"),
+                service_candidates=[ClueValue(value="ares-api")],
+                api_names=[ClueValue(value="generateRegisterNo")],
             ),
             evidence=[
                 Evidence(type="sql", source="Houyi", summary="verified"),
@@ -29,6 +31,8 @@ class EvidenceBundleTest(unittest.TestCase):
         self.assertEqual(1, len(bundle.historical_evidence))
         self.assertEqual(1, len(bundle.gaps))
         self.assertEqual("4", bundle.current_case["authoritative_entities"]["patient_id"])
+        self.assertEqual(["ares-api"], bundle.current_case["authoritative_entities"]["service_candidates"])
+        self.assertEqual("generateRegisterNo", bundle.current_case["normalized_clues"]["api_names"][0]["value"])
         self.assertIn("current_case.authoritative_entities", bundle.guardrails[0])
 
 

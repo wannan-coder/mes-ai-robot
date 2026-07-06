@@ -23,8 +23,8 @@ class LogIndexProfile:
 class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
     TIME_CANDIDATES = ("@timestamp", "timestamp", "log_time", "time", "create_time")
     TRACE_CANDIDATES = ("traceId", "trace_id", "tid", "TID", "requestId", "request_id")
-    SERVICE_CANDIDATES = ("serviceName", "service", "appName", "app", "application", "kubernetes.labels.app")
-    MESSAGE_CANDIDATES = ("message", "msg", "rest_message", "content", "stacktrace", "log")
+    SERVICE_CANDIDATES = ("serviceName", "service", "appName", "app_name", "app", "fields.app", "application", "kubernetes.labels.app")
+    MESSAGE_CANDIDATES = ("rest_message", "message", "msg", "content", "stacktrace", "log")
 
     def __init__(
         self,
@@ -51,7 +51,11 @@ class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
     async def search(self, query: LogSearchQuery) -> list[LogHit]:
         if not self.configured:
             return []
-        profile = self.profile or await self.discover_profile()
+        profile = self.profile
+        if profile is not None and not await self._profile_usable(profile):
+            self.profile = None
+            profile = None
+        profile = profile or await self.discover_profile()
         if profile is None:
             return []
         body = self._build_query(profile, query)
@@ -64,6 +68,16 @@ class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
             "--output", "json",
         ])
         return self._hits_from_response(data, profile, query.limit)
+
+    async def _profile_usable(self, profile: LogIndexProfile) -> bool:
+        try:
+            mappings = await self._mapping(profile.index)
+            fields = self._flatten_properties(mappings)
+        except Exception:
+            return False
+        if not fields:
+            return False
+        return any(field in fields for field in (profile.time_field, profile.message_field, profile.service_field, profile.trace_field))
 
     async def discover_profile(self) -> LogIndexProfile | None:
         configured_index = os.getenv("LOG_ES_INDEX", "")
@@ -153,7 +167,11 @@ class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
         code, stdout, stderr = await self.runner.run(full_args, timeout_seconds=self.timeout_seconds)
         if code != 0:
             raise RuntimeError(stderr.strip() or stdout.strip() or "elasticsearch cli failed")
-        return json.loads(stdout.strip() or "{}")
+        data = json.loads(stdout.strip() or "{}")
+        if isinstance(data, dict) and data.get("success") is False:
+            message = data.get("error") or data.get("message") or stdout.strip() or "elasticsearch cli failed"
+            raise RuntimeError(str(message))
+        return data
 
     def _flatten_properties(self, mappings: Any) -> dict[str, str]:
         payload = mappings.get("mappings", mappings.get("data", mappings)) if isinstance(mappings, dict) else {}
@@ -201,7 +219,7 @@ class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
         if query.service:
             filters.append({"term": {profile.service_field: query.service}})
         must = [{"multi_match": {"query": keyword, "fields": [profile.message_field, "*"], "lenient": True}} for keyword in query.keywords if keyword]
-        return {"query": {"bool": {"filter": filters, "must": must or [{"match_all": {}}]}}}
+        return {"bool": {"filter": filters, "must": must or [{"match_all": {}}]}}
 
     def _time_range(self, time_window: str) -> dict[str, str] | None:
         now = datetime.now(timezone.utc)

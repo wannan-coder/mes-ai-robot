@@ -22,7 +22,7 @@ from services.knowledge_ingest import KnowledgeIngestor
 from services.knowledge_store import KnowledgeStore
 from services.llm_summarizer import EvidenceLlmSummarizer
 from tools.graphrag_locator import GraphRAGLocator
-from tools.houyi_query_templates import HouyiSQLVerifier
+from tools.houyi_query_templates import HouyiSQLVerifier, resolve_houyi_field
 from tools.log_search import LogSearchNode
 
 
@@ -140,7 +140,8 @@ class DiagnosisRuntimeGraph:
         template_name, params = self._houyi_template(case)
         if not template_name:
             if self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
-                return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="No matching Houyi template for extracted entities", confidence=0.0)]}
+                reason_code = str(params.get("reason_code") or "sql_template_not_applicable")
+                return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="No matching Houyi template for extracted entities", content={"reason_code": reason_code, **params}, confidence=0.0)]}
             return {"sql_evidence": []}
         if not self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
             return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name}, confidence=0.0)]}
@@ -192,16 +193,21 @@ class DiagnosisRuntimeGraph:
         return os.getenv(env_name, "false").lower() in {"1", "true", "yes", "on"}
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str | None, dict[str, Any]]:
-        if case.entities.get("patient_id"):
-            return "visit_by_patient_id", {"patient_id": case.entities["patient_id"]}
         if case.entities.get("field") and case.entities.get("visit_id"):
-            return "field_length_check", {
-                "table": "ace_patients_visit",
-                "field": case.entities["field"],
-                "id_field": "id",
-                "id_value": case.entities["visit_id"],
-            }
-        return None, {}
+            resolved = resolve_houyi_field(case.entities["field"])
+            if not resolved:
+                return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
+            return "visit_field_length_by_visit_id", {"field": resolved[1], "visit_id": case.entities["visit_id"]}
+        if case.entities.get("field") and case.entities.get("patient_id"):
+            resolved = resolve_houyi_field(case.entities["field"])
+            if not resolved:
+                return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
+            return "visit_field_length_by_patient_id", {"field": resolved[1], "patient_id": case.entities["patient_id"]}
+        if case.entities.get("patient_id"):
+            return "recent_visits_by_patient_id", {"patient_id": case.entities["patient_id"]}
+        if case.entities.get("order_id"):
+            return "order_status_by_order_id", {"order_id": case.entities["order_id"]}
+        return None, {"reason_code": "sql_template_not_applicable"}
 
     def _case(self, state: DiagnosisState) -> InvestigationCase:
         case = state.get("case")

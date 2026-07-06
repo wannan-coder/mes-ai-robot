@@ -15,6 +15,13 @@ from models.support_diagnosis_models import DiagnosisResponse, Evidence, Investi
 class DiagnosisStore:
     """SQLite-backed case/evidence/tool-call store for diagnosis audit."""
 
+    LOW_SIGNAL_TOKENS = {
+        "今天", "上午", "下午", "晚上", "凌晨", "昨日", "昨天", "最近", "刚才",
+        "今天上午", "今天下午", "今天晚上", "昨天上午", "昨天下午", "昨天晚上",
+        "报错", "失败", "异常", "问题", "提交", "请求", "接口", "提示",
+        "data", "error", "failed", "exception",
+    }
+
     def __init__(self, db_path: str | Path | None = None) -> None:
         default_path = Path(__file__).resolve().parents[1] / "data" / "diagnosis" / "diagnosis.db"
         self.db_path = Path(db_path or os.getenv("DIAGNOSIS_DB_PATH") or default_path)
@@ -194,6 +201,7 @@ class DiagnosisStore:
         tokens = self._similarity_tokens(query, entities or {})
         if not tokens:
             return []
+        query_type = self._issue_type(" ".join([query, *[str(value) for value in (entities or {}).values()]]))
         with self._connection() as conn:
             rows = conn.execute(
                 """
@@ -211,6 +219,9 @@ class DiagnosisStore:
                 "symptom": row_dict.get("symptom") or "",
                 "entities": row_dict.get("entities_json") or "",
             }
+            row_type = self._issue_type(" ".join(str(value) for value in fields.values()))
+            if query_type and row_type and query_type != row_type:
+                continue
             matched_fields = []
             score = 0
             for field, text in fields.items():
@@ -254,8 +265,19 @@ class DiagnosisStore:
     def _similarity_tokens(self, query: str, entities: dict[str, str]) -> list[str]:
         raw_parts = [query, *[str(value) for value in entities.values() if value]]
         tokens = re.findall(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]+", " ".join(raw_parts).lower())
-        cleaned = [token for token in tokens if len(token) >= 2]
+        cleaned = [
+            token for token in tokens
+            if len(token) >= 2 and token not in self.LOW_SIGNAL_TOKENS and not any(token == value for value in self.LOW_SIGNAL_TOKENS)
+        ]
         return list(dict.fromkeys(cleaned))[:16]
+
+    def _issue_type(self, text: str) -> str:
+        lower = text.lower()
+        if "data too long" in lower or "clinical_situation" in lower or "clinicalsituation" in lower or "字段" in text:
+            return "field_length"
+        if "timeout" in lower or "超时" in text or "threshold" in lower:
+            return "timeout"
+        return ""
 
     def _response_summary(self, response_json: str | None) -> str:
         if not response_json:

@@ -10,6 +10,10 @@ FINAL_SUMMARY_PROMPT = """你是 MES 技术支持诊断助手。
 6. 如果只有 historical_evidence，应使用“根因倾向/历史相似提示”，不能使用“已确认根因”。
 7. verified_evidence 中出现的 type 必须视为已获取证据；如果存在 sql/log/graph，禁止写“未获取 SQL/日志/代码证据”。
 8. historical_evidence 中出现的案例必须在“历史参考”中说明，但不得列出或复述历史案例的 patientId/orderId/traceId/requestId。
+9. gap_reason_codes 中的 log_query_failed 表示日志查询失败，不能写成“日志未命中”。
+10. gap_reason_codes 中的 log_no_hits 表示当前查询条件未命中，不能写成“线上没有该问题”。
+11. gap_reason_codes 中的 sql_template_not_applicable 表示当前线索不适用 Houyi 模板，不能写成“数据库读取失败”。
+12. graph evidence 只表示代码候选路径；没有 log/sql 直接证据时，不能写成根因已验证。
 
 输出结构：
 - 根因倾向 / 初步判断

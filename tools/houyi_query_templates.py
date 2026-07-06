@@ -13,6 +13,17 @@ ALLOWED_TABLE_FIELDS: dict[str, set[str]] = {
     "ace_patients": {"id", "name"},
 }
 
+FIELD_ALIASES: dict[str, tuple[str, str]] = {
+    "baseinfo.clinicalsituation": ("ace_patients_visit", "clinical_situation"),
+    "clinicalsituation": ("ace_patients_visit", "clinical_situation"),
+    "clinical_situation": ("ace_patients_visit", "clinical_situation"),
+}
+
+
+def resolve_houyi_field(field: str) -> tuple[str, str] | None:
+    normalized = str(field or "").strip().strip("`'\"").replace("_", "_").lower()
+    return FIELD_ALIASES.get(normalized)
+
 
 @dataclass(frozen=True)
 class HouyiQueryTemplate:
@@ -49,10 +60,35 @@ TEMPLATES: dict[str, HouyiQueryTemplate] = {
         required_params=("patient_id",),
         sql="SELECT id, patients_id, clinical_situation FROM ace_patients_visit WHERE patients_id = {patient_id}",
     ),
+    "visit_field_length_by_patient_id": HouyiQueryTemplate(
+        name="visit_field_length_by_patient_id",
+        required_params=("field", "patient_id"),
+        sql="SELECT id, patients_id, CHAR_LENGTH({field}) AS field_length, {field} FROM ace_patients_visit WHERE patients_id = {patient_id} ORDER BY id DESC LIMIT 5",
+    ),
+    "visit_field_length_by_visit_id": HouyiQueryTemplate(
+        name="visit_field_length_by_visit_id",
+        required_params=("field", "visit_id"),
+        sql="SELECT id, patients_id, CHAR_LENGTH({field}) AS field_length, {field} FROM ace_patients_visit WHERE id = {visit_id}",
+    ),
+    "recent_visits_by_patient_id": HouyiQueryTemplate(
+        name="recent_visits_by_patient_id",
+        required_params=("patient_id",),
+        sql="SELECT id, patients_id, clinical_situation FROM ace_patients_visit WHERE patients_id = {patient_id} ORDER BY id DESC LIMIT 5",
+    ),
     "orders_by_patient_id": HouyiQueryTemplate(
         name="orders_by_patient_id",
         required_params=("patient_id",),
         sql="SELECT id, patient_id, status, create_time FROM ace_patients_visit_order WHERE patient_id = {patient_id}",
+    ),
+    "orders_by_patient_id_recent": HouyiQueryTemplate(
+        name="orders_by_patient_id_recent",
+        required_params=("patient_id",),
+        sql="SELECT id, patient_id, status, create_time FROM ace_patients_visit_order WHERE patient_id = {patient_id} ORDER BY create_time DESC LIMIT 10",
+    ),
+    "order_status_by_order_id": HouyiQueryTemplate(
+        name="order_status_by_order_id",
+        required_params=("order_id",),
+        sql="SELECT id, patient_id, status, create_time, update_time FROM ace_patients_visit_order WHERE id = {order_id}",
     ),
     "field_length_check": HouyiQueryTemplate(
         name="field_length_check",

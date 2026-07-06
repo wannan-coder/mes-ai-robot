@@ -58,6 +58,25 @@ class EvidenceLlmSummarizerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("历史业务ID已脱敏", prompt_text)
         self.assertIn("不得声称日志已验证", prompt_text)
 
+    async def test_compact_bundle_keeps_gap_reason_codes(self):
+        client = FakeChatClient()
+        case = InvestigationCase(
+            user_input="ares-api timeout",
+            evidence=[
+                Evidence(type="gap", source="LogSearch", summary="failed", content={"reason_code": "log_query_failed"}),
+                Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"}),
+                Evidence(type="gap", source="Houyi", summary="not applicable", content={"reason_code": "sql_template_not_applicable"}),
+            ],
+        )
+
+        await EvidenceLlmSummarizer(client=client).summarize(case)
+
+        prompt_text = str(client.messages)
+        self.assertIn("log_query_failed", prompt_text)
+        self.assertIn("log_no_hits", prompt_text)
+        self.assertIn("sql_template_not_applicable", prompt_text)
+        self.assertIn("不能写成“日志未命中”", prompt_text)
+
 
 if __name__ == "__main__":
     unittest.main()

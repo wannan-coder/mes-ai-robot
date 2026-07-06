@@ -56,6 +56,33 @@ class CaseBuilderTest(unittest.TestCase):
         self.assertEqual("今天上午", case.time_window)
         self.assertEqual("今天上午", case.clues.time_window.raw)
 
+    def test_extracts_service_api_and_timeout(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天上午 ares-api 请求门诊流水号接口 generateRegisterNo 超时，提示 timeout threshold 10 sec"
+        ))
+
+        self.assertEqual("ares-api", case.entities["service"])
+        self.assertEqual("generateRegisterNo", case.entities["api_name"])
+        self.assertEqual("ares-api", case.clues.service_candidates[0].value)
+        self.assertEqual("generateRegisterNo", case.clues.api_names[0].value)
+        self.assertIn("timeout", case.entities.get("error_type", ""))
+
+    def test_normalizes_external_clinical_situation_field(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="最近 patientId:73657 baseInfo.clinicalSituation 保存失败"
+        ))
+
+        self.assertEqual("clinical_situation", case.entities["field"])
+        self.assertEqual("clinical_situation", case.clues.fields[0].value)
+
+    def test_log_path_field_is_not_treated_as_sql_field(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="查 ares-api fields.app=ares-api 的 timeout 日志"
+        ))
+
+        self.assertNotEqual("fields.app", case.entities.get("field"))
+        self.assertTrue(all(item.value != "fields.app" for item in case.clues.fields))
+
 
 if __name__ == "__main__":
     unittest.main()

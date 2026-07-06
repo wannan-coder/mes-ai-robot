@@ -13,9 +13,17 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         self.assertEqual("medium", response.confidence)
         self.assertEqual("root", response.summary)
 
-    def test_two_real_evidence_types_are_high(self):
+    def test_historical_and_graph_without_direct_evidence_is_medium(self):
         case = InvestigationCase(user_input="x", evidence=[
             Evidence(type="historical_case", source="DEN", summary="root"),
+            Evidence(type="graph", source="Graphify", summary="located"),
+        ])
+        response = DiagnosisSynthesizer().synthesize(case)
+        self.assertEqual("medium", response.confidence)
+
+    def test_direct_evidence_with_graph_is_high(self):
+        case = InvestigationCase(user_input="x", evidence=[
+            Evidence(type="sql", source="Houyi", summary="verified"),
             Evidence(type="graph", source="Graphify", summary="located"),
         ])
         response = DiagnosisSynthesizer().synthesize(case)

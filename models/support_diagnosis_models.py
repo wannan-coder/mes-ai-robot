@@ -60,20 +60,35 @@ class ExtractedClues(BaseModel):
     visit_id: ClueValue | None = None
     work_order_id: ClueValue | None = None
     service_candidates: list[ClueValue] = Field(default_factory=list)
+    api_names: list[ClueValue] = Field(default_factory=list)
     error_keywords: list[ClueValue] = Field(default_factory=list)
     fields: list[ClueValue] = Field(default_factory=list)
     api_paths: list[ClueValue] = Field(default_factory=list)
+    raw_terms: list[ClueValue] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
 
 class LogSearchPlan(BaseModel):
-    mode: Literal["trace_exact", "request_exact", "keyword_time", "service_keyword", "profile_probe"]
+    mode: Literal[
+        "trace_exact",
+        "request_exact",
+        "keyword_time",
+        "service_keyword",
+        "service_api_keyword",
+        "business_keyword",
+        "profile_probe",
+    ]
     time_window: TimeWindow = Field(default_factory=TimeWindow)
+    index_patterns: list[str] = Field(default_factory=list)
     trace_id: str | None = None
     request_id: str | None = None
     service: str | None = None
+    api_names: list[str] = Field(default_factory=list)
+    business_terms: list[str] = Field(default_factory=list)
     keywords: list[str] = Field(default_factory=list)
     fields: list[str] = Field(default_factory=list)
+    search_fields: list[str] = Field(default_factory=list)
+    nested_paths: list[str] = Field(default_factory=list)
     limit: int = 50
     reason: str = ""
 

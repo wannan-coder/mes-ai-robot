@@ -6,7 +6,7 @@ from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
 from services.historical_case_service import HistoricalCaseRetriever
 from tools.graphrag_locator import GraphRAGLocator
-from tools.houyi_query_templates import HouyiSQLVerifier
+from tools.houyi_query_templates import HouyiSQLVerifier, resolve_houyi_field
 from tools.log_search import LogSearchNode
 
 
@@ -39,13 +39,18 @@ class DiagnosisRuntime:
         return await runtime_graph.run(request)
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str, dict] | tuple[None, dict]:
-        if case.entities.get("patient_id"):
-            return "visit_by_patient_id", {"patient_id": case.entities["patient_id"]}
         if case.entities.get("field") and case.entities.get("visit_id"):
-            return "field_length_check", {
-                "table": "ace_patients_visit",
-                "field": case.entities["field"],
-                "id_field": "id",
-                "id_value": case.entities["visit_id"],
-            }
-        return None, {}
+            resolved = resolve_houyi_field(case.entities["field"])
+            if not resolved:
+                return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
+            return "visit_field_length_by_visit_id", {"field": resolved[1], "visit_id": case.entities["visit_id"]}
+        if case.entities.get("field") and case.entities.get("patient_id"):
+            resolved = resolve_houyi_field(case.entities["field"])
+            if not resolved:
+                return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
+            return "visit_field_length_by_patient_id", {"field": resolved[1], "patient_id": case.entities["patient_id"]}
+        if case.entities.get("patient_id"):
+            return "recent_visits_by_patient_id", {"patient_id": case.entities["patient_id"]}
+        if case.entities.get("order_id"):
+            return "order_status_by_order_id", {"order_id": case.entities["order_id"]}
+        return None, {"reason_code": "sql_template_not_applicable"}

@@ -45,6 +45,7 @@ class EvidenceBundleBuilder:
                 "symptom": sanitize_text(case.symptom),
                 "time_window": case.time_window,
                 "authoritative_entities": sanitize_dict(self._authoritative_entities(case)),
+                "normalized_clues": sanitize_dict(self._normalized_clues(case)),
                 "missing_slots": list(case.missing_slots),
             },
             verified_evidence=verified,
@@ -70,4 +71,23 @@ class EvidenceBundleBuilder:
             entities["error_keywords"] = [item.value for item in clues.error_keywords]
         if clues.api_paths:
             entities["api_paths"] = [item.value for item in clues.api_paths]
+        if clues.api_names:
+            entities["api_names"] = [item.value for item in clues.api_names]
+        if clues.service_candidates:
+            entities["service_candidates"] = [item.value for item in clues.service_candidates]
         return entities
+
+    def _normalized_clues(self, case: InvestigationCase) -> dict[str, Any]:
+        clues = case.clues
+        if not clues:
+            return {}
+        return {
+            "time_window": clues.time_window.model_dump(),
+            "service_candidates": [item.model_dump() for item in clues.service_candidates],
+            "api_names": [item.model_dump() for item in clues.api_names],
+            "api_paths": [item.model_dump() for item in clues.api_paths],
+            "fields": [item.model_dump() for item in clues.fields],
+            "error_keywords": [item.model_dump() for item in clues.error_keywords],
+            "raw_terms": [item.model_dump() for item in clues.raw_terms],
+            "warnings": list(clues.warnings),
+        }

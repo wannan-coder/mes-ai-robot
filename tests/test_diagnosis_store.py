@@ -68,5 +68,35 @@ class DiagnosisStoreTest(unittest.TestCase):
 
             self.assertEqual([], results)
 
+    def test_timeout_does_not_match_data_too_long_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            data_case = InvestigationCase(
+                case_id="case-data",
+                user_input="patientId=1 Data too long clinical_situation",
+                entities={"field": "clinical_situation"},
+            )
+            timeout_case = InvestigationCase(
+                case_id="case-timeout",
+                user_input="ares-api generateRegisterNo timeout threshold",
+                entities={"service": "ares-api", "error_type": "timeout"},
+            )
+            store.save_case(data_case, DiagnosisResponse(case_id=data_case.case_id, summary="field too long"))
+            store.save_case(timeout_case, DiagnosisResponse(case_id=timeout_case.case_id, summary="timeout"))
+
+            results = store.search_similar_cases("ares-api timeout", {"error_type": "timeout"}, limit=3)
+
+            self.assertEqual(["case-timeout"], [item["case_id"] for item in results])
+
+    def test_low_signal_tokens_do_not_match_by_themselves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            old_case = InvestigationCase(case_id="case-old", user_input="今天上午 报错 失败", entities={})
+            store.save_case(old_case, DiagnosisResponse(case_id=old_case.case_id, summary="old"))
+
+            results = store.search_similar_cases("今天上午 报错", {}, limit=3)
+
+            self.assertEqual([], results)
+
 if __name__ == "__main__":
     unittest.main()

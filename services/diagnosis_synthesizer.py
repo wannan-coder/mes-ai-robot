@@ -26,7 +26,8 @@ class DiagnosisSynthesizer:
     def _confidence(self, real_types: set[str]) -> str:
         if not real_types:
             return "low"
-        if len(real_types.intersection({"historical_case", "graph", "log", "sql"})) >= 2:
+        direct_types = real_types.intersection({"log", "sql"})
+        if direct_types and len(real_types.intersection({"graph", "log", "sql"})) >= 2:
             return "high"
         return "medium"
 
@@ -61,6 +62,10 @@ class DiagnosisSynthesizer:
                     actions.append("允许日志检索后确认错误栈和入参")
                 elif "log_no_hits" in reason_codes:
                     actions.append("补充更准确时间、traceId 或服务名后重新检索日志")
+                elif "log_query_too_broad" in reason_codes:
+                    actions.append("补充时间、traceId、服务名或错误关键词后再检索日志")
+                elif "log_query_failed" in reason_codes:
+                    actions.append("检查日志查询配置或 ES CLI 错误后重新检索")
                 elif "log_profile_missing" in reason_codes:
                     actions.append("检查 ES CLI 日志实例和字段 profile 配置")
                 else:
@@ -73,6 +78,8 @@ class DiagnosisSynthesizer:
                     actions.append("允许 Houyi 只读模板后验证业务数据")
                 elif "sql_template_missing" in reason_codes:
                     actions.append("补充 patientId、visitId 或字段信息以匹配 Houyi 只读模板")
+                elif "sql_template_not_applicable" in reason_codes:
+                    actions.append("补充 patientId、orderId 或 visitId 后再进行 Houyi 数据验证")
                 else:
                     actions.append("复核 Houyi 只读模板执行结果")
             elif source in {"Graphify", "GraphRAG"}:

@@ -55,7 +55,7 @@ class DiagnosisRuntimeTest(unittest.IsolatedAsyncioTestCase):
         response = await runtime.run(SupportDiagnosisRequest(
             message="今天上午 patientId=54748 重启订单报错 Data too long for column clinical_situation"
         ))
-        self.assertEqual("high", response.confidence)
+        self.assertEqual("medium", response.confidence)
         self.assertFalse(log.called)
         self.assertFalse(houyi.called)
 

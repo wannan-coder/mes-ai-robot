@@ -69,12 +69,12 @@ class LogSearchNode:
 
     async def collect(self, case: InvestigationCase, allow_log_search: bool = False) -> list[Evidence]:
         plan = self.planner.plan(case)
-        keywords = plan.keywords
+        keywords = list(dict.fromkeys([*plan.keywords, *plan.api_names, *plan.business_terms]))
         if not allow_log_search:
             return [Evidence(type="gap", source="LogSearch", summary="Log search disabled", content={"reason_code": "log_disabled", "plan": plan.model_dump()}, confidence=0.0)]
         if not self.tool.configured:
             return [Evidence(type="gap", source="LogSearch", summary="Log platform not configured", content={"reason_code": "log_profile_missing", "plan": plan.model_dump()}, confidence=0.0)]
-        if not (plan.trace_id or plan.request_id or plan.keywords):
+        if not (plan.trace_id or plan.request_id or keywords):
             return [Evidence(type="gap", source="LogSearch", summary="Log query is too broad", content={"reason_code": "log_query_too_broad", "plan": plan.model_dump()}, confidence=0.0)]
         try:
             hits = await self.tool.search(

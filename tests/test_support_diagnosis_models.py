@@ -8,6 +8,7 @@ from models.support_diagnosis_models import (
     Evidence,
     ExtractedClues,
     InvestigationCase,
+    LogSearchPlan,
     SupportDiagnosisRequest,
     TimeWindow,
 )
@@ -46,6 +47,27 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         dumped = case.model_dump()
         self.assertEqual("4", dumped["entities"]["patient_id"])
         self.assertEqual("4", dumped["clues"]["patient_id"]["value"])
+
+    def test_extracted_clues_new_fields_default_to_empty_lists(self):
+        clues = ExtractedClues()
+
+        self.assertEqual([], clues.api_names)
+        self.assertEqual([], clues.raw_terms)
+        self.assertEqual([], clues.service_candidates)
+
+    def test_log_search_plan_accepts_service_api_mode(self):
+        plan = LogSearchPlan(
+            mode="service_api_keyword",
+            service="ares-api",
+            api_names=["generateRegisterNo"],
+            keywords=["timeout"],
+            search_fields=["rest_message"],
+        )
+
+        dumped = plan.model_dump()
+        self.assertEqual("service_api_keyword", dumped["mode"])
+        self.assertEqual(["generateRegisterNo"], dumped["api_names"])
+        self.assertEqual([], dumped["nested_paths"])
 
 
 if __name__ == "__main__":
