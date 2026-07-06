@@ -3,10 +3,13 @@ from __future__ import annotations
 import unittest
 
 from models.support_diagnosis_models import (
+    ClueValue,
     DiagnosisResponse,
     Evidence,
+    ExtractedClues,
     InvestigationCase,
     SupportDiagnosisRequest,
+    TimeWindow,
 )
 
 
@@ -29,6 +32,20 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         dumped = response.model_dump()
         self.assertEqual("gap", dumped["evidence"][0]["type"])
         self.assertIn("time_window", dumped["missing_slots"])
+
+    def test_case_serializes_structured_clues_without_breaking_entities(self):
+        case = InvestigationCase(
+            user_input="patientId:4",
+            entities={"patient_id": "4"},
+            clues=ExtractedClues(
+                time_window=TimeWindow(raw="今天上午", confidence="high"),
+                patient_id=ClueValue(value="4", source="rule", confidence="high"),
+            ),
+        )
+
+        dumped = case.model_dump()
+        self.assertEqual("4", dumped["entities"]["patient_id"])
+        self.assertEqual("4", dumped["clues"]["patient_id"]["value"])
 
 
 if __name__ == "__main__":

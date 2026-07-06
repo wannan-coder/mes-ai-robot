@@ -11,7 +11,10 @@ from models.support_diagnosis_models import DiagnosisResponse, SupportDiagnosisR
 from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_store import DiagnosisStore
 from services.knowledge_store import KnowledgeStore
+from services.llm_summarizer import OpenAICompatibleChatClient
+from tools.elasticsearch_cli_adapter import create_elasticsearch_cli_adapter_from_env
 from tools.graphify_tool import create_graphify_tool
+from tools.houyi_cli_adapter import create_houyi_cli_client_from_env
 from tools.log_search import LogSearchTool
 from tools.mcp_tool_registry import MCPToolRegistry
 
@@ -35,6 +38,12 @@ async def diagnose_health() -> dict[str, Any]:
     mcp_registry = MCPToolRegistry()
     mcp_health = mcp_registry.health()
     await mcp_registry.close()
+
+    llm_client = OpenAICompatibleChatClient()
+    houyi_cli = create_houyi_cli_client_from_env()
+    es_adapter = create_elasticsearch_cli_adapter_from_env()
+    es_profile = getattr(es_adapter, "profile", None) if es_adapter else None
+
     return {
         "status": "ok",
         "diagnosis_store": {
@@ -50,6 +59,26 @@ async def diagnose_health() -> dict[str, Any]:
         "runtime": {
             "backend": runtime_graph.backend,
             "langgraph_available": runtime_graph.backend == "langgraph",
+        },
+        "llm": {
+            "configured": llm_client.configured,
+            "base_url_configured": bool(os.getenv("OPENAI_BASE_URL")),
+            "model_configured": bool(os.getenv("MODEL_NAME")),
+        },
+        "houyi_cli": {
+            "configured": houyi_cli is not None and houyi_cli.configured,
+            "cli_exists": Path(os.getenv("HOUYI_CLI_PATH", "")).exists() if os.getenv("HOUYI_CLI_PATH") else False,
+            "instance_configured": bool(os.getenv("HOUYI_INSTANCE_NAME")),
+            "db_configured": bool(os.getenv("HOUYI_DB_NAME")),
+            "auto_enabled": os.getenv("HOUYI_AUTO_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
+        },
+        "elasticsearch_cli": {
+            "configured": es_adapter is not None and es_adapter.configured,
+            "cli_exists": Path(os.getenv("ES_CLI_PATH", "")).exists() if os.getenv("ES_CLI_PATH") else False,
+            "instance_configured": bool(os.getenv("ES_CLI_INSTANCE")),
+            "profile_discovered": es_profile is not None,
+            "profile": es_profile.__dict__ if es_profile else None,
+            "auto_enabled": os.getenv("LOG_SEARCH_AUTO_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
         },
         "graphify": {
             "configured": bool(graph_path),
@@ -67,8 +96,9 @@ async def diagnose_health() -> dict[str, Any]:
             "index_configured": bool(os.getenv("LOG_SEARCH_INDEX")),
         },
         "security_defaults": {
-            "sql_default_enabled": False,
-            "log_search_default_enabled": False,
+            "sql_default_enabled": os.getenv("HOUYI_AUTO_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
+            "log_search_default_enabled": os.getenv("LOG_SEARCH_AUTO_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
             "secrets_exposed": False,
         },
     }
+

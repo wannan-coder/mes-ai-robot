@@ -3,403 +3,207 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>悦见技术支持机器人</title>
+  <title>悦见技术支持诊断</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-
+    * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      background: #1a1a2e;
-      color: #eee;
+      margin: 0;
       height: 100vh;
-      display: flex;
-      flex-direction: column;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f7fb;
+      color: #172033;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
     }
-
     header {
-      background: #16213e;
-      padding: 12px 20px;
+      height: 56px;
+      padding: 0 20px;
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      border-bottom: 1px solid #0f3460;
+      justify-content: space-between;
+      background: #ffffff;
+      border-bottom: 1px solid #d9dfeb;
     }
-
-    header h1 { font-size: 18px; color: #00d9ff; }
-
-    .btn {
-      background: #0f3460;
-      border: 1px solid #00d9ff;
-      color: #00d9ff;
-      padding: 6px 16px;
-      border-radius: 4px;
+    h1 { margin: 0; font-size: 17px; font-weight: 650; }
+    button {
+      border: 1px solid #c8d1e0;
+      background: #ffffff;
+      color: #172033;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 6px;
       cursor: pointer;
-      font-size: 14px;
-      transition: all 0.2s;
     }
-
-    .btn:hover { background: #00d9ff; color: #16213e; }
-
-    .btn-group { display: flex; gap: 10px; }
-
+    button.primary {
+      border-color: #1769e0;
+      background: #1769e0;
+      color: #ffffff;
+      min-width: 72px;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
     main {
-      flex: 1;
       overflow-y: auto;
-      padding: 20px;
+      padding: 24px max(20px, calc((100vw - 920px) / 2));
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
-
     .msg {
-      max-width: 80%;
-      padding: 12px 16px;
+      max-width: min(760px, 88%);
+      padding: 12px 14px;
       border-radius: 8px;
-      position: relative;
-    }
-
-    .msg.user {
-      background: #0f3460;
-      align-self: flex-end;
-      border-bottom-right-radius: 2px;
-    }
-
-    .msg.assistant {
-      background: #16213e;
-      align-self: flex-start;
-      border-bottom-left-radius: 2px;
-      border: 1px solid #0f3460;
-    }
-
-    .msg-header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 8px;
-      font-size: 12px;
-      color: #888;
-    }
-
-    .msg-role {
-      font-weight: bold;
-      color: #00d9ff;
-    }
-
-    .msg-time { color: #666; }
-
-    .msg-content {
-      line-height: 1.6;
+      line-height: 1.58;
       white-space: pre-wrap;
       word-break: break-word;
+      border: 1px solid transparent;
     }
-
-    .msg-meta {
+    .user {
+      align-self: flex-end;
+      background: #1769e0;
+      color: #ffffff;
+    }
+    .assistant {
+      align-self: flex-start;
+      background: #ffffff;
+      border-color: #d9dfeb;
+    }
+    .meta {
       margin-top: 8px;
-      padding-top: 8px;
-      border-top: 1px solid #0f3460;
+      color: #657084;
       font-size: 12px;
-      color: #888;
-      display: flex;
-      gap: 16px;
     }
-
-    .meta-item {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .meta-value { color: #00d9ff; }
-
-    .meta-pass { color: #4caf50; }
-    .meta-fail { color: #f44336; }
-
     footer {
-      background: #16213e;
-      padding: 16px 20px;
-      border-top: 1px solid #0f3460;
+      padding: 14px max(20px, calc((100vw - 920px) / 2));
+      background: #ffffff;
+      border-top: 1px solid #d9dfeb;
     }
-
-    .input-row {
-      display: flex;
-      gap: 12px;
-    }
-
-    #input {
+    .composer { display: flex; gap: 10px; align-items: flex-end; }
+    textarea {
       flex: 1;
-      background: #0f3460;
-      border: 1px solid #00d9ff;
-      color: #eee;
-      padding: 12px 16px;
-      border-radius: 4px;
+      min-height: 48px;
+      max-height: 150px;
+      resize: vertical;
+      padding: 12px 13px;
+      border: 1px solid #c8d1e0;
+      border-radius: 6px;
       font-size: 14px;
-      resize: none;
+      line-height: 1.5;
       outline: none;
     }
-
-    #input:focus { border-color: #00d9ff; box-shadow: 0 0 8px rgba(0, 217, 255, 0.3); }
-
-    #input::placeholder { color: #888; }
-
-    #send {
-      background: #00d9ff;
-      color: #16213e;
-      padding: 12px 24px;
-      border-radius: 4px;
-      font-weight: bold;
-      cursor: pointer;
-      transition: all 0.2s;
-    }
-
-    #send:hover { background: #00b8d4; }
-    #send:disabled { opacity: 0.5; cursor: not-allowed; }
-
-    .loading {
-      display: none;
-      align-self: flex-start;
-      padding: 12px 16px;
-      color: #00d9ff;
-    }
-
-    .loading.show { display: block; }
-
-    .loading::after {
-      content: '...';
-      animation: dots 1s infinite;
-    }
-
-    @keyframes dots {
-      0%, 20% { content: '.'; }
-      40% { content: '..'; }
-      60%, 100% { content: '...'; }
-    }
-
-    .tools-panel {
-      position: fixed;
-      top: 0;
-      right: -300px;
-      width: 300px;
-      height: 100%;
-      background: #16213e;
-      border-left: 1px solid #0f3460;
-      transition: right 0.3s;
-      z-index: 100;
-      padding: 20px;
-    }
-
-    .tools-panel.show { right: 0; }
-
-    .tools-panel h2 { color: #00d9ff; margin-bottom: 16px; font-size: 16px; }
-
-    .tool-item {
-      background: #0f3460;
-      padding: 12px;
-      margin-bottom: 8px;
-      border-radius: 4px;
-      cursor: pointer;
-    }
-
-    .tool-name { color: #00d9ff; font-weight: bold; }
-    .tool-desc { color: #888; font-size: 12px; margin-top: 4px; }
-    .tool-cat { color: #666; font-size: 11px; margin-top: 4px; }
-
-    .session-info {
-      position: fixed;
-      bottom: 80px;
-      right: 20px;
-      background: #16213e;
-      padding: 8px 12px;
-      border-radius: 4px;
-      font-size: 11px;
-      color: #888;
-      border: 1px solid #0f3460;
-    }
-
-    .session-id { color: #00d9ff; }
+    textarea:focus { border-color: #1769e0; box-shadow: 0 0 0 3px rgba(23, 105, 224, 0.12); }
   </style>
 </head>
 <body>
   <header>
-    <h1>悦见技术支持机器人</h1>
-    <div class="btn-group">
-      <button class="btn" onclick="Chat.clear()">清空对话</button>
-      <button class="btn" onclick="Tools.toggle()">工具列表</button>
-    </div>
+    <h1>悦见技术支持诊断</h1>
+    <button onclick="Chat.clear()">清空</button>
   </header>
 
   <main id="chat"></main>
-  <div class="loading" id="loading">思考中</div>
 
   <footer>
-    <div class="input-row">
-      <input type="text" id="input" placeholder="输入消息测试，如：查询工单12345的快递物流" onkeydown="if(event.key==='Enter')Chat.send()">
-      <button id="send" onclick="Chat.send()">发送</button>
+    <div class="composer">
+      <textarea id="input" placeholder="描述线上问题，例如：今天上午 traceId=xxx 提交订单报 Data too long for column clinical_situation" onkeydown="Chat.onKey(event)"></textarea>
+      <button id="send" class="primary" onclick="Chat.send()">发送</button>
     </div>
   </footer>
 
-  <div class="session-info">
-    Session: <span class="session-id" id="sessionId">-</span>
-  </div>
-
-  <div class="tools-panel" id="toolsPanel">
-    <h2>MCP 工具列表</h2>
-    <div id="toolsList"></div>
-    <button class="btn" style="margin-top:16px;width:100%" onclick="Tools.toggle()">关闭</button>
-  </div>
-
   <script>
-    // ===== 配置 =====
-    const API_BASE = '';
-
-    // ===== API 模块 =====
     const API = {
-      async chat(message, sessionId) {
-        const res = await fetch(`${API_BASE}/api/chat`, {
+      async diagnose(message) {
+        const response = await fetch('/api/support/diagnose', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message,
-            user_id: 'tester',
-            session_id: sessionId || null
+            source: 'web',
+            options: {
+              allow_sql: true,
+              allow_log_search: true,
+              allow_deep_investigation: false
+            }
           })
         });
-        if (!res.ok) throw new Error(res.statusText);
-        return res.json();
-      },
-
-      async tools() {
-        const res = await fetch(`${API_BASE}/api/tools`);
-        return res.json();
-      },
-
-      async history(sessionId) {
-        const res = await fetch(`${API_BASE}/api/history/${sessionId}`);
-        return res.json();
+        if (!response.ok) throw new Error(await response.text() || response.statusText);
+        return response.json();
       }
     };
 
-    // ===== 聊天模块 =====
     const Chat = {
-      sessionId: null,
-
       init() {
-        this.sessionId = null;
-        document.getElementById('sessionId').textContent = '-';
         document.getElementById('chat').innerHTML = '';
+        this.add('assistant', '你好，我可以帮你做 MES 线上问题的初步诊断。把时间、traceId、订单号、患者ID或报错信息发给我即可。');
       },
-
+      onKey(event) {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          this.send();
+        }
+      },
       async send() {
         const input = document.getElementById('input');
-        const sendBtn = document.getElementById('send');
-        const loading = document.getElementById('loading');
-        const msg = input.value.trim();
-
-        if (!msg) return;
-
+        const button = document.getElementById('send');
+        const message = input.value.trim();
+        if (!message) return;
         input.value = '';
-        sendBtn.disabled = true;
-
-        this.addMessage('user', msg);
-        loading.classList.add('show');
-
+        button.disabled = true;
+        this.add('user', message);
+        const pending = this.add('assistant', '诊断中...');
         try {
-          const data = await API.chat(msg, this.sessionId);
-          this.sessionId = data.session_id;
-          document.getElementById('sessionId').textContent = data.session_id.slice(0, 8);
-
-          this.addMessage('assistant', data.response, {
-            intent: data.intent,
-            compliance: data.compliance_passed
-          });
-        } catch (e) {
-          this.addMessage('assistant', `错误: ${e.message}`, { error: true });
+          const data = await API.diagnose(message);
+          pending.querySelector('.content').textContent = this.render(data);
+          pending.querySelector('.meta').textContent = `Case ${data.case_id} · ${data.confidence} · ${data.stage}`;
+        } catch (error) {
+          pending.querySelector('.content').textContent = `请求失败：${error.message}`;
+          pending.querySelector('.meta').textContent = '';
         } finally {
-          loading.classList.remove('show');
-          sendBtn.disabled = false;
+          button.disabled = false;
           input.focus();
         }
       },
-
-      addMessage(role, content, meta = null) {
-        const chat = document.getElementById('chat');
-        const div = document.createElement('div');
-        div.className = `msg ${role}`;
-
-        const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-        const roleLabel = role === 'user' ? '用户' : '助手';
-
-        let metaHtml = '';
-        if (meta) {
-          metaHtml = `
-            <div class="msg-meta">
-              ${meta.intent ? `<span class="meta-item">意图: <span class="meta-value">${meta.intent}</span></span>` : ''}
-              ${meta.compliance !== undefined ? `<span class="meta-item">合规: <span class="${meta.compliance ? 'meta-pass' : 'meta-fail'}">${meta.compliance ? '通过' : '拦截'}</span></span>` : ''}
-              ${meta.error ? `<span class="meta-item"><span class="meta-fail">请求失败</span></span>` : ''}
-            </div>
-          `;
+      render(data) {
+        const actions = (data.next_actions || []).slice(0, 4);
+        const statuses = this.evidenceStatus(data.evidence || []);
+        let text = data.summary || '暂未形成诊断摘要。';
+        if (statuses.length) {
+          text += '\n\n证据状态：\n' + statuses.map((item) => `- ${item}`).join('\n');
         }
-
-        div.innerHTML = `
-          <div class="msg-header">
-            <span class="msg-role">${roleLabel}</span>
-            <span class="msg-time">${time}</span>
-          </div>
-          <div class="msg-content">${content}</div>
-          ${metaHtml}
-        `;
-
-        chat.appendChild(div);
-        chat.scrollTop = chat.scrollHeight;
+        if (actions.length) {
+          text += '\n\n下一步建议：\n' + actions.map((item, index) => `${index + 1}. ${item}`).join('\n');
+        }
+        return text;
       },
-
-      clear() {
-        this.init();
-        this.addMessage('assistant', '对话已清空，开始新的测试吧！');
-      }
-    };
-
-    // ===== 工具模块 =====
-    const Tools = {
-      visible: false,
-
-      async load() {
-        const data = await API.tools();
-        const list = document.getElementById('toolsList');
-        list.innerHTML = data.tools.map(t => `
-          <div class="tool-item" onclick="Tools.test('${t.name}')">
-            <div class="tool-name">${t.name}</div>
-            <div class="tool-desc">${t.description.slice(0, 50)}...</div>
-            <div class="tool-cat">分类: ${t.category}</div>
-          </div>
-        `).join('');
-      },
-
-      toggle() {
-        const panel = document.getElementById('toolsPanel');
-        this.visible = !this.visible;
-        panel.classList.toggle('show', this.visible);
-        if (this.visible) this.load();
-      },
-
-      test(name) {
-        const input = document.getElementById('input');
-        const templates = {
-          'order_query': '查询订单 ORD-20260401-001',
-          'knowledge_search': '理财产品A的收益率是多少',
-          'ticket_create': '我要申请退款，订单号是ORD-001',
-          'risk_check': '用户U001操作转账50000元的风险等级',
-          'query_express_detail': '查询工单12345的快递物流',
-          'query_waybill_by_order': '查询订单67890的运单信息',
-          'list_waybill_types': '有哪些运单类型'
+      evidenceStatus(evidence) {
+        const labels = [];
+        const hasType = (type) => evidence.some((item) => item.type === type);
+        const reason = (source) => {
+          const item = evidence.find((ev) => ev.source === source && ev.type === 'gap');
+          return item && item.content ? item.content.reason_code : '';
         };
-        input.value = templates[name] || `测试工具 ${name}`;
-        input.focus();
-      }
+        if (hasType('graph')) labels.push('Graphify 已定位候选代码');
+        if (hasType('sql')) labels.push('Houyi 已执行只读模板');
+        if (hasType('log')) labels.push('日志已命中');
+        const logReason = reason('LogSearch');
+        if (logReason === 'log_no_hits') labels.push('日志已检索但未命中');
+        if (logReason === 'log_profile_missing') labels.push('日志配置或 profile 待确认');
+        const sqlReason = reason('Houyi');
+        if (sqlReason === 'sql_auth_failed') labels.push('Houyi 登录态失效');
+        if (sqlReason === 'sql_no_rows') labels.push('Houyi 模板查无记录');
+        return labels.slice(0, 5);
+      },
+      add(role, text) {
+        const node = document.createElement('div');
+        node.className = `msg ${role}`;
+        node.innerHTML = `<div class="content"></div><div class="meta"></div>`;
+        node.querySelector('.content').textContent = text;
+        document.getElementById('chat').appendChild(node);
+        node.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        return node;
+      },
+      clear() { this.init(); }
     };
 
-    // ===== 初始化 =====
     Chat.init();
-    Chat.addMessage('assistant', '欢迎使用悦见技术支持机器人！\n\n可以输入以下场景：\n- 查询工单12345的快递物流\n- 业务反馈问题分析');
   </script>
 </body>
 </html>

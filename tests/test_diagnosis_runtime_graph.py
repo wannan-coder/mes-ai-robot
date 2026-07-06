@@ -31,6 +31,16 @@ class SpyLogNode:
         return [Evidence(type="gap", source="LogSearch", summary="Log search disabled")]
 
 
+class NoHitLogNode:
+    async def collect(self, case, allow_log_search=False):
+        return [Evidence(
+            type="gap",
+            source="LogSearch",
+            summary="Log query returned no hits",
+            content={"reason_code": "log_no_hits", "plan": {"mode": "keyword_time"}},
+        )]
+
+
 class SpyHouyiVerifier:
     def __init__(self):
         self.called = False
@@ -133,6 +143,52 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             ))
 
             self.assertTrue(any(item.source == "DiagnosisMemory" for item in response.evidence))
+            memory = next(item for item in response.evidence if item.source == "DiagnosisMemory")
+            self.assertTrue(memory.content["historical_only"])
+            self.assertIn("case-memory", memory.summary)
+
+    async def test_memory_evidence_does_not_expose_old_response_business_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            previous = InvestigationCase(
+                case_id="case-old",
+                user_input="patientId=1 Data too long clinical_situation",
+                entities={"patient_id": "1", "field": "clinical_situation"},
+            )
+            store.save_case(previous, DiagnosisResponse(case_id=previous.case_id, summary="用户 patientId:1 已确认字段超限"))
+            runtime = self._runtime(diagnosis_store=store)
+
+            response = await runtime.run(SupportDiagnosisRequest(
+                message="今天上午 patientId:4 报错 Data too long for column clinical_situation"
+            ))
+
+            memory = next(item for item in response.evidence if item.source == "DiagnosisMemory")
+            self.assertNotIn("patientId:1", memory.summary)
+            self.assertTrue(memory.content["historical_only"])
+            self.assertNotIn("response", memory.content["matched_reason"])
+
+    async def test_patient_id_4_is_not_polluted_by_historical_patient_id_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            previous = InvestigationCase(
+                case_id="case-old-patient-1",
+                user_input="patientId=1 Data too long clinical_situation",
+                entities={"patient_id": "1", "field": "clinical_situation"},
+            )
+            store.save_case(previous, DiagnosisResponse(case_id=previous.case_id, summary="用户 patientId:1 已确认字段超限"))
+            runtime = self._runtime(diagnosis_store=store, log_search_node=NoHitLogNode())
+
+            response = await runtime.run(SupportDiagnosisRequest(
+                message="今天上午 patientId:4 提交订单报错，提示 Data too long for column clinical_situation",
+                options={"allow_log_search": True, "allow_sql": True},
+            ))
+
+            saved = store.get_case(response.case_id)
+            self.assertEqual("4", saved["entities"]["patient_id"])
+            self.assertNotIn("trace_id", saved["entities"])
+            self.assertNotIn("当前 patientId:1", response.summary)
+            self.assertTrue(any(item.content.get("reason_code") == "log_no_hits" for item in response.evidence if item.source == "LogSearch"))
+            self.assertIn("重新检索日志", " ".join(response.next_actions))
 
 
 class SupportDiagnosisPersistenceTest(unittest.IsolatedAsyncioTestCase):

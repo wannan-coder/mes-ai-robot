@@ -197,7 +197,7 @@ class DiagnosisStore:
         with self._connection() as conn:
             rows = conn.execute(
                 """
-                SELECT case_id, user_input, symptom, entities_json, response_json, updated_at
+                SELECT case_id, user_input, symptom, entities_json, updated_at
                 FROM diagnosis_cases
                 ORDER BY updated_at DESC
                 LIMIT 200
@@ -210,7 +210,6 @@ class DiagnosisStore:
                 "user_input": row_dict.get("user_input") or "",
                 "symptom": row_dict.get("symptom") or "",
                 "entities": row_dict.get("entities_json") or "",
-                "response": row_dict.get("response_json") or "",
             }
             matched_fields = []
             score = 0
@@ -224,7 +223,7 @@ class DiagnosisStore:
                 continue
             scored.append({
                 "case_id": row_dict["case_id"],
-                "summary": self._response_summary(row_dict.get("response_json")) or row_dict.get("symptom") or row_dict.get("user_input"),
+                "summary": row_dict.get("symptom") or row_dict.get("user_input"),
                 "matched_fields": matched_fields,
                 "updated_at": row_dict.get("updated_at"),
                 "score": score,

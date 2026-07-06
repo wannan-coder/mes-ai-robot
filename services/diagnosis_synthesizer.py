@@ -32,8 +32,11 @@ class DiagnosisSynthesizer:
 
     def _summary(self, case: InvestigationCase) -> str:
         for evidence in case.evidence:
-            if evidence.type == "historical_case":
+            if evidence.type == "historical_case" and evidence.source != "DiagnosisMemory":
                 return evidence.summary
+        for evidence in case.evidence:
+            if evidence.type == "historical_case":
+                return str(evidence.content.get("root_cause_pattern") or evidence.summary)
         for evidence in case.evidence:
             if evidence.type in {"graph", "sql", "log"}:
                 return evidence.summary
@@ -53,9 +56,25 @@ class DiagnosisSynthesizer:
         gap_sources = [item.source for item in case.evidence if item.type == "gap"]
         for source, _ in Counter(gap_sources).most_common():
             if source == "LogSearch":
-                actions.append("允许日志检索或补充 traceId 后确认错误栈和入参")
+                reason_codes = {item.content.get("reason_code") for item in case.evidence if item.type == "gap" and item.source == "LogSearch"}
+                if "log_disabled" in reason_codes:
+                    actions.append("允许日志检索后确认错误栈和入参")
+                elif "log_no_hits" in reason_codes:
+                    actions.append("补充更准确时间、traceId 或服务名后重新检索日志")
+                elif "log_profile_missing" in reason_codes:
+                    actions.append("检查 ES CLI 日志实例和字段 profile 配置")
+                else:
+                    actions.append("补充 traceId 后确认错误栈和入参")
             elif source == "Houyi":
-                actions.append("允许 Houyi 只读模板后验证业务数据")
+                reason_codes = {item.content.get("reason_code") for item in case.evidence if item.type == "gap" and item.source == "Houyi"}
+                if "sql_auth_failed" in reason_codes:
+                    actions.append("重新登录 Houyi CLI 后再执行只读模板验证")
+                elif "sql_disabled" in reason_codes:
+                    actions.append("允许 Houyi 只读模板后验证业务数据")
+                elif "sql_template_missing" in reason_codes:
+                    actions.append("补充 patientId、visitId 或字段信息以匹配 Houyi 只读模板")
+                else:
+                    actions.append("复核 Houyi 只读模板执行结果")
             elif source in {"Graphify", "GraphRAG"}:
                 actions.append("检查 Graphify 图谱路径或更新业务代码图谱")
         return list(dict.fromkeys(actions)) or ["保留当前 evidence，按候选根因继续人工复核"]

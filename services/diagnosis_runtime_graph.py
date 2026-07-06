@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 try:
@@ -14,10 +15,12 @@ from services.case_builder import CaseBuilder
 from services.diagnosis_state import DiagnosisState
 from services.diagnosis_store import DiagnosisStore
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
+from services.evidence_bundle import EvidenceBundleBuilder
 from services.evidence_store import EvidenceStore
 from services.historical_case_service import HistoricalCaseRetriever
 from services.knowledge_ingest import KnowledgeIngestor
 from services.knowledge_store import KnowledgeStore
+from services.llm_summarizer import EvidenceLlmSummarizer
 from tools.graphrag_locator import GraphRAGLocator
 from tools.houyi_query_templates import HouyiSQLVerifier
 from tools.log_search import LogSearchNode
@@ -47,6 +50,7 @@ class DiagnosisRuntimeGraph:
         self.log_search_node = log_search_node or LogSearchNode()
         self.houyi_verifier = houyi_verifier or HouyiSQLVerifier()
         self.synthesizer = synthesizer or DiagnosisSynthesizer()
+        self.llm_summarizer = EvidenceLlmSummarizer()
         self.diagnosis_store = diagnosis_store or DiagnosisStore()
         self._graph = self._build_graph()
         self.backend = "langgraph" if StateGraph is not None else "sequential"
@@ -128,17 +132,17 @@ class DiagnosisRuntimeGraph:
     async def _log_search(self, state: DiagnosisState) -> DiagnosisState:
         case = self._case(state)
         request = state["request"]
-        return {"log_evidence": await self.log_search_node.collect(case, request.options.allow_log_search)}
+        return {"log_evidence": await self.log_search_node.collect(case, self._effective_allow(request.options.allow_log_search, "LOG_SEARCH_AUTO_ENABLED"))}
 
     async def _houyi_verify(self, state: DiagnosisState) -> DiagnosisState:
         case = self._case(state)
         request = state["request"]
         template_name, params = self._houyi_template(case)
         if not template_name:
-            if request.options.allow_sql:
+            if self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
                 return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="No matching Houyi template for extracted entities", confidence=0.0)]}
             return {"sql_evidence": []}
-        if not request.options.allow_sql:
+        if not self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
             return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name}, confidence=0.0)]}
         return {"sql_evidence": [await self.houyi_verifier.execute_template(template_name, params, allow_sql=True)]}
 
@@ -155,6 +159,15 @@ class DiagnosisRuntimeGraph:
         if case.stage != "need_more_info":
             case.stage = "evidence_collected"
         response = self.synthesizer.synthesize(case)
+        try:
+            if self.llm_summarizer.configured:
+                bundle = EvidenceBundleBuilder().build(case)
+                llm_summary = await self.llm_summarizer.summarize_bundle(bundle)
+                if llm_summary:
+                    response.summary = llm_summary
+        except Exception as exc:
+            case.evidence.append(self._gap("LLM", "LLM summary unavailable", exc))
+            response.evidence = case.evidence
         return {"case": case, "final_response": response}
 
     async def _evidence_persist(self, state: DiagnosisState) -> DiagnosisState:
@@ -172,6 +185,11 @@ class DiagnosisRuntimeGraph:
     def _route_after_case_build(self, state: DiagnosisState) -> str:
         case = self._case(state)
         return "need_more_info" if len(case.missing_slots) >= 3 else "continue"
+
+    def _effective_allow(self, request_value: bool, env_name: str) -> bool:
+        if request_value:
+            return True
+        return os.getenv(env_name, "false").lower() in {"1", "true", "yes", "on"}
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str | None, dict[str, Any]]:
         if case.entities.get("patient_id"):
@@ -196,15 +214,18 @@ class DiagnosisRuntimeGraph:
 
     def _similar_case_evidence(self, item: dict[str, Any]) -> Evidence:
         supports = [str(value) for value in item.get("matched_fields", []) if value]
+        case_id = item.get("case_id")
         return Evidence(
             type="historical_case",
             source="DiagnosisMemory",
-            summary=str(item.get("summary") or "Similar diagnosis case found"),
+            summary=f"Similar historical diagnosis case found: {case_id}" if case_id else "Similar historical diagnosis case found",
             content={
-                "case_id": item.get("case_id"),
+                "historical_only": True,
+                "case_id": case_id,
                 "score": item.get("score"),
                 "updated_at": item.get("updated_at"),
-                "matched_fields": item.get("matched_fields", []),
+                "matched_reason": item.get("matched_fields", []),
+                "root_cause_pattern": item.get("summary") or "",
             },
             supports=supports,
             confidence=min(0.85, max(0.45, float(item.get("score", 1)) / 10.0)),

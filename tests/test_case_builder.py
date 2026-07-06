@@ -22,6 +22,40 @@ class CaseBuilderTest(unittest.TestCase):
         self.assertIn("business_anchor", case.missing_slots)
         self.assertEqual("ask_user", case.next_action)
 
+    def test_patient_id_does_not_become_trace_id(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天上午 patientId:4 提交订单报错，提示 Data too long for column clinical_situation"
+        ))
+
+        self.assertEqual("4", case.entities["patient_id"])
+        self.assertNotIn("trace_id", case.entities)
+        self.assertEqual("4", case.clues.patient_id.value)
+        self.assertIsNone(case.clues.trace_id)
+
+    def test_patient_id_without_separator(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天上午 patientId444: 提交订单报错，提示 Data too long for column clinical_situation"
+        ))
+
+        self.assertEqual("444", case.entities["patient_id"])
+        self.assertNotIn("trace_id", case.entities)
+
+    def test_trace_id_still_extracts(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天上午 traceId:abc123 提交订单报错"
+        ))
+
+        self.assertEqual("abc123", case.entities["trace_id"])
+        self.assertEqual("abc123", case.clues.trace_id.value)
+
+    def test_time_window_is_not_greedy(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天上午 patientId:4 提交订单报错，提示 Data too long for column clinical_situation"
+        ))
+
+        self.assertEqual("今天上午", case.time_window)
+        self.assertEqual("今天上午", case.clues.time_window.raw)
+
 
 if __name__ == "__main__":
     unittest.main()

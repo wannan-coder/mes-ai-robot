@@ -10,6 +10,22 @@ class FakeHouyiTool:
         return {"success": True, "data": [{"id": 1}], "row_count": 1, "cluster": "MES"}
 
 
+class EmptyHouyiTool:
+    async def execute_safe_query(self, sql, cluster_name=None):
+        return {"success": True, "data": [], "row_count": 0, "cluster": "MES"}
+
+
+class AuthFailedHouyiTool:
+    async def execute_safe_query(self, sql, cluster_name=None):
+        return {
+            "success": False,
+            "data": [],
+            "row_count": 0,
+            "error": "not authenticated: run `houyi login` or set HOUYI_COOKIE",
+            "cluster": "MES",
+        }
+
+
 class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_by_default(self):
         evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
@@ -17,11 +33,13 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual("gap", evidence.type)
         self.assertIn("disabled", evidence.summary)
+        self.assertEqual("sql_disabled", evidence.content["reason_code"])
 
     async def test_unknown_template_rejected(self):
         evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template("drop_table", {}, allow_sql=True)
         self.assertEqual("gap", evidence.type)
         self.assertIn("Unknown", evidence.summary)
+        self.assertEqual("sql_template_missing", evidence.content["reason_code"])
 
     async def test_template_executes_when_allowed(self):
         evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
@@ -30,6 +48,7 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("sql", evidence.type)
         self.assertEqual(1, evidence.content["row_count"])
         self.assertEqual("visit_by_patient_id", evidence.content["template"])
+        self.assertEqual("sql_success", evidence.content["reason_code"])
 
     async def test_field_length_template_rejects_unlisted_field(self):
         evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
@@ -39,6 +58,23 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual("gap", evidence.type)
         self.assertIn("not allowed", evidence.content["error"])
+        self.assertEqual("sql_template_missing", evidence.content["reason_code"])
+
+    async def test_empty_result_is_explicit_no_rows_gap(self):
+        evidence = await HouyiSQLVerifier(EmptyHouyiTool()).execute_template(
+            "visit_by_patient_id", {"patient_id": 54748}, allow_sql=True
+        )
+
+        self.assertEqual("gap", evidence.type)
+        self.assertEqual("sql_no_rows", evidence.content["reason_code"])
+
+    async def test_auth_failure_maps_to_reason_code(self):
+        evidence = await HouyiSQLVerifier(AuthFailedHouyiTool()).execute_template(
+            "visit_by_patient_id", {"patient_id": 54748}, allow_sql=True
+        )
+
+        self.assertEqual("gap", evidence.type)
+        self.assertEqual("sql_auth_failed", evidence.content["reason_code"])
 
 
 if __name__ == "__main__":

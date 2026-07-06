@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from models.support_diagnosis_models import Evidence, InvestigationCase
+from tools.sanitizer import sanitize_dict, sanitize_text
+
+
+class EvidenceBundle(BaseModel):
+    current_case: dict[str, Any]
+    verified_evidence: list[Evidence] = Field(default_factory=list)
+    historical_evidence: list[Evidence] = Field(default_factory=list)
+    gaps: list[Evidence] = Field(default_factory=list)
+    guardrails: list[str] = Field(default_factory=list)
+
+
+class EvidenceBundleBuilder:
+    """Classify evidence before it is given to the final LLM summary step."""
+
+    DEFAULT_GUARDRAILS = [
+        "current_case.authoritative_entities 是当前问题的唯一可信实体",
+        "historical_evidence 只能说明历史相似模式，不能代表当前 patientId/orderId/traceId",
+        "gaps 只能说明证据缺口，不能作为已验证事实",
+        "没有 log evidence 时，不得声称日志已验证",
+        "没有 sql evidence 时，不得声称数据库已验证",
+    ]
+
+    def build(self, case: InvestigationCase) -> EvidenceBundle:
+        verified: list[Evidence] = []
+        historical: list[Evidence] = []
+        gaps: list[Evidence] = []
+        for item in case.evidence:
+            if item.type == "gap" or item.content.get("not_diagnostic_evidence"):
+                gaps.append(item)
+            elif item.type == "historical_case":
+                historical.append(item)
+            else:
+                verified.append(item)
+        return EvidenceBundle(
+            current_case={
+                "case_id": case.case_id,
+                "user_input": sanitize_text(case.user_input),
+                "symptom": sanitize_text(case.symptom),
+                "time_window": case.time_window,
+                "authoritative_entities": sanitize_dict(self._authoritative_entities(case)),
+                "missing_slots": list(case.missing_slots),
+            },
+            verified_evidence=verified,
+            historical_evidence=historical,
+            gaps=gaps,
+            guardrails=list(self.DEFAULT_GUARDRAILS),
+        )
+
+    def _authoritative_entities(self, case: InvestigationCase) -> dict[str, Any]:
+        entities = dict(case.entities)
+        clues = case.clues
+        if not clues:
+            return entities
+        for key in ("trace_id", "request_id", "patient_id", "order_id", "visit_id", "work_order_id"):
+            clue = getattr(clues, key, None)
+            if clue:
+                entities[key] = clue.value
+        if clues.time_window.raw:
+            entities["time_window"] = clues.time_window.raw
+        if clues.fields:
+            entities["fields"] = [item.value for item in clues.fields]
+        if clues.error_keywords:
+            entities["error_keywords"] = [item.value for item in clues.error_keywords]
+        if clues.api_paths:
+            entities["api_paths"] = [item.value for item in clues.api_paths]
+        return entities

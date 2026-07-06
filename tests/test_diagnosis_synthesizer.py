@@ -26,6 +26,26 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         response = DiagnosisSynthesizer().synthesize(case)
         self.assertIn("Houyi", " ".join(response.next_actions))
 
+    def test_log_no_hits_asks_for_better_anchor_not_enablement(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"})],
+        )
+        response = DiagnosisSynthesizer().synthesize(case)
+
+        joined = " ".join(response.next_actions)
+        self.assertIn("重新检索日志", joined)
+        self.assertNotIn("允许日志检索", joined)
+
+    def test_houyi_auth_failed_asks_for_login(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[Evidence(type="gap", source="Houyi", summary="failed", content={"reason_code": "sql_auth_failed"})],
+        )
+        response = DiagnosisSynthesizer().synthesize(case)
+
+        self.assertIn("重新登录 Houyi CLI", " ".join(response.next_actions))
+
 
 if __name__ == "__main__":
     unittest.main()

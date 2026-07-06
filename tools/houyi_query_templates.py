@@ -69,16 +69,25 @@ class HouyiSQLVerifier:
     async def execute_template(self, template_name: str, params: dict[str, Any], allow_sql: bool = False) -> Evidence:
         template = TEMPLATES.get(template_name)
         if not template:
-            return Evidence(type="gap", source="Houyi", summary="Unknown Houyi SQL template", content={"template": template_name}, confidence=0.0)
+            return Evidence(type="gap", source="Houyi", summary="Unknown Houyi SQL template", content={"reason_code": "sql_template_missing", "template": template_name}, confidence=0.0)
         try:
             sql = template.render(params)
         except ValueError as exc:
-            return Evidence(type="gap", source="Houyi", summary="Invalid Houyi template params", content={"error": str(exc)}, confidence=0.0)
+            return Evidence(type="gap", source="Houyi", summary="Invalid Houyi template params", content={"reason_code": "sql_template_missing", "error": str(exc)}, confidence=0.0)
 
         if not allow_sql:
-            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name}, confidence=0.0)
+            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"reason_code": "sql_disabled", "template": template_name}, confidence=0.0)
 
         result = await self.houyi_tool.execute_safe_query(sql)
         if not result.get("success", False):
-            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution failed", content=result, confidence=0.0)
-        return Evidence(type="sql", source="Houyi", summary=f"Houyi template {template_name} executed", content={"template": template_name, **result}, confidence=0.8)
+            reason_code = "sql_auth_failed" if self._is_auth_error(str(result.get("error") or "")) else "sql_query_failed"
+            return Evidence(type="gap", source="Houyi", summary="Houyi SQL execution failed", content={"reason_code": reason_code, **result}, confidence=0.0)
+        reason_code = "sql_success" if int(result.get("row_count") or 0) > 0 else "sql_no_rows"
+        summary = f"Houyi template {template_name} executed" if reason_code == "sql_success" else f"Houyi template {template_name} returned no rows"
+        evidence_type = "sql" if reason_code == "sql_success" else "gap"
+        confidence = 0.8 if reason_code == "sql_success" else 0.25
+        return Evidence(type=evidence_type, source="Houyi", summary=summary, content={"reason_code": reason_code, "template": template_name, **result}, confidence=confidence)
+
+    def _is_auth_error(self, error: str) -> bool:
+        lower = error.lower()
+        return "not authenticated" in lower or "login" in lower or "cookie" in lower

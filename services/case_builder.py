@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from models.support_diagnosis_models import InvestigationCase, SupportDiagnosisRequest
+from models.support_diagnosis_models import ClueValue, ExtractedClues, InvestigationCase, SupportDiagnosisRequest, TimeWindow
 
 
 class CaseBuilder:
@@ -11,13 +11,20 @@ class CaseBuilder:
     TIME_PATTERNS = [
         re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?:\s*[~-]\s*\d{1,2}:\d{2})?"),
         re.compile(r"\d{1,2}:\d{2}\s*[~-]\s*\d{1,2}:\d{2}"),
-        re.compile(r"(?:今天|昨日|昨天|前天|刚才|最近|上午|下午|晚上|凌晨)[^，,。；;\n]{0,30}"),
+        re.compile(r"(?:今天|昨日|昨天|前天)(?:上午|下午|晚上|凌晨)?"),
+        re.compile(r"(?:上午|下午|晚上|凌晨)(?:\s*\d{1,2}(?:点|:\d{2})?)?"),
+        re.compile(r"(?:刚才|现在|最近(?:\s*\d+\s*(?:分钟|小时|天))?)"),
     ]
-    NAMED_KEYS = [
-        "traceId", "trace_id", "requestId", "request_id", "TID", "tid",
-        "patientId", "patient_id", "患者ID", "orderId", "order_id", "订单ID", "订单号",
-        "visitId", "visit_id", "就诊ID", "workOrderId", "工单ID", "taskId", "任务ID",
-    ]
+    KEY_ALIASES = {
+        "trace_id": ("traceId", "trace_id", "TID", "tid"),
+        "request_id": ("requestId", "request_id"),
+        "patient_id": ("patientId", "patient_id", "患者ID"),
+        "order_id": ("orderId", "order_id", "订单ID", "订单号"),
+        "visit_id": ("visitId", "visit_id", "就诊ID"),
+        "work_order_id": ("workOrderId", "work_order_id", "工单ID"),
+        "task_id": ("taskId", "task_id", "任务ID"),
+    }
+    BUSINESS_ID_KEYS = {"patient_id", "order_id", "visit_id", "work_order_id", "task_id"}
     ERROR_KEYWORDS = [
         "MysqlDataTruncation", "Data too long", "Error updating database", "Exception",
         "timeout", "failed", "报错", "异常", "失败", "超时", "状态不一致",
@@ -36,10 +43,9 @@ class CaseBuilder:
         if time_window:
             entities["time_window"] = time_window
 
-        for key in self.NAMED_KEYS:
-            value = self._extract_named_value(text, key)
+        for normalized, aliases in self.KEY_ALIASES.items():
+            value = self._extract_named_value(text, aliases, allow_adjacent_digits=normalized in self.BUSINESS_ID_KEYS)
             if value:
-                normalized = self._normalize_key(key)
                 entities[normalized] = value
 
         api_paths = self.API_PATTERN.findall(text)
@@ -59,12 +65,15 @@ class CaseBuilder:
         missing = self._missing_slots(text, entities, time_window)
         symptom = text.strip()[:500] if text.strip() else ""
 
+        clues = self._build_clues(entities, time_window, error_keywords, fields, api_paths)
+
         return InvestigationCase(
             source=request.source,
             user_input=text,
             symptom=symptom,
             time_window=time_window,
             entities=entities,
+            clues=clues,
             missing_slots=missing,
             stage="case_built" if not missing else "need_more_info",
             next_action="retrieve_cases" if not missing else "ask_user",
@@ -77,16 +86,22 @@ class CaseBuilder:
                 return match.group(0).strip()
         return ""
 
-    def _extract_named_value(self, text: str, key: str) -> str:
-        patterns = [
-            rf"{re.escape(key)}\s*[:=：]\s*([A-Za-z0-9_.:-]+)",
-            rf"{re.escape(key)}\s*([A-Za-z0-9_.:-]+)",
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, text, flags=re.IGNORECASE)
-            if match:
-                return match.group(1)
+    def _extract_named_value(self, text: str, aliases: tuple[str, ...], allow_adjacent_digits: bool = False) -> str:
+        for alias in aliases:
+            escaped = re.escape(alias)
+            patterns = [
+                rf"(?<![A-Za-z0-9_]){escaped}\s*[:=：]\s*([A-Za-z0-9_.-]+)",
+            ]
+            if allow_adjacent_digits:
+                patterns.append(rf"(?<![A-Za-z0-9_]){escaped}\s*([0-9]+)(?![A-Za-z0-9_])")
+            for pattern in patterns:
+                match = re.search(pattern, text, flags=re.IGNORECASE)
+                if match:
+                    return self._clean_value(match.group(1))
         return ""
+
+    def _clean_value(self, value: str) -> str:
+        return value.strip().strip("`'\"").rstrip(".,，。;；:：)】]")
 
     def _extract_fields(self, text: str) -> list[str]:
         ignored = {"traceid", "requestid", "patientid", "orderid", "visitid", "mysql", "data", "column", "for"}
@@ -111,15 +126,35 @@ class CaseBuilder:
             missing.append("error_message")
         return missing
 
-    def _normalize_key(self, key: str) -> str:
-        mapping = {
-            "traceId": "trace_id", "requestId": "request_id", "TID": "trace_id", "tid": "trace_id",
-            "patientId": "patient_id", "患者ID": "patient_id",
-            "orderId": "order_id", "订单ID": "order_id", "订单号": "order_id",
-            "visitId": "visit_id", "就诊ID": "visit_id",
-            "workOrderId": "work_order_id", "工单ID": "work_order_id",
-            "taskId": "task_id", "任务ID": "task_id",
-        }
-        return mapping.get(key, key)
+    def _build_clues(
+        self,
+        entities: dict[str, str],
+        time_window: str,
+        error_keywords: list[str],
+        fields: list[str],
+        api_paths: list[str],
+    ) -> ExtractedClues:
+        clues = ExtractedClues(
+            time_window=TimeWindow(raw=time_window, confidence="high" if time_window else "low"),
+        )
+        for key in ("trace_id", "request_id", "patient_id", "order_id", "visit_id", "work_order_id"):
+            value = entities.get(key)
+            if value:
+                setattr(clues, key, ClueValue(value=value, source="rule", confidence="high", reason=f"matched {key} in user input"))
+        clues.error_keywords = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched error keyword")
+            for value in error_keywords
+        ]
+        clues.fields = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched field-like token")
+            for value in fields
+        ]
+        clues.api_paths = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched api path")
+            for value in api_paths
+        ]
+        if entities.get("trace_id") and entities.get("patient_id") == entities.get("trace_id"):
+            clues.warnings.append("trace_id equals patient_id; verify user supplied a real trace identifier")
+        return clues
 
 

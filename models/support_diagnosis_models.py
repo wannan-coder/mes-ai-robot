@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 EvidenceType = Literal["historical_case", "graph", "code", "log", "sql", "jira", "gap"]
 Confidence = Literal["low", "medium", "high"]
+ClueSource = Literal["rule", "llm", "user", "log", "sql", "knowledge"]
+ClueConfidence = Literal["low", "medium", "high"]
 
 
 class SupportDiagnosisOptions(BaseModel):
@@ -35,6 +37,47 @@ class Evidence(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now().isoformat())
 
 
+class ClueValue(BaseModel):
+    value: str
+    source: ClueSource = "rule"
+    confidence: ClueConfidence = "high"
+    reason: str = ""
+
+
+class TimeWindow(BaseModel):
+    raw: str = ""
+    normalized_start: str | None = None
+    normalized_end: str | None = None
+    confidence: ClueConfidence = "low"
+
+
+class ExtractedClues(BaseModel):
+    time_window: TimeWindow = Field(default_factory=TimeWindow)
+    trace_id: ClueValue | None = None
+    request_id: ClueValue | None = None
+    patient_id: ClueValue | None = None
+    order_id: ClueValue | None = None
+    visit_id: ClueValue | None = None
+    work_order_id: ClueValue | None = None
+    service_candidates: list[ClueValue] = Field(default_factory=list)
+    error_keywords: list[ClueValue] = Field(default_factory=list)
+    fields: list[ClueValue] = Field(default_factory=list)
+    api_paths: list[ClueValue] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LogSearchPlan(BaseModel):
+    mode: Literal["trace_exact", "request_exact", "keyword_time", "service_keyword", "profile_probe"]
+    time_window: TimeWindow = Field(default_factory=TimeWindow)
+    trace_id: str | None = None
+    request_id: str | None = None
+    service: str | None = None
+    keywords: list[str] = Field(default_factory=list)
+    fields: list[str] = Field(default_factory=list)
+    limit: int = 50
+    reason: str = ""
+
+
 class InvestigationCase(BaseModel):
     case_id: str = Field(default_factory=lambda: f"case-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6]}")
     source: str = "chat"
@@ -42,6 +85,7 @@ class InvestigationCase(BaseModel):
     symptom: str = ""
     time_window: str = ""
     entities: dict[str, str] = Field(default_factory=dict)
+    clues: ExtractedClues | None = None
     similar_cases: list[dict[str, Any]] = Field(default_factory=list)
     graph_candidates: list[dict[str, Any]] = Field(default_factory=list)
     evidence: list[Evidence] = Field(default_factory=list)

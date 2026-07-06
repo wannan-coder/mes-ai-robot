@@ -49,5 +49,24 @@ class DiagnosisStoreTest(unittest.TestCase):
             self.assertIn("user_input", results[0]["matched_fields"])
             self.assertGreater(results[0]["score"], 0)
 
+    def test_search_similar_cases_does_not_match_old_response_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = DiagnosisStore(Path(tmp) / "diagnosis.db")
+            old_response_only = InvestigationCase(
+                case_id="case-response-only",
+                user_input="patientId=1 timeout",
+                symptom="timeout",
+                entities={"patient_id": "1"},
+            )
+            response = DiagnosisResponse(
+                case_id=old_response_only.case_id,
+                summary="用户 patientId:4 Data too long clinical_situation",
+            )
+            store.save_case(old_response_only, response)
+
+            results = store.search_similar_cases("Data too long", {"field": "clinical_situation"}, limit=3)
+
+            self.assertEqual([], results)
+
 if __name__ == "__main__":
     unittest.main()

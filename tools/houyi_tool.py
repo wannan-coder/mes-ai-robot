@@ -1,22 +1,16 @@
-"""
-Houyi 数据库只读验证工具 - 用于问题分析中的数据验证
-
-通过 Houyi MCP 执行只读 SQL 查询，验证业务数据状态。
-所有查询自动添加 LIMIT，确保只读安全。
-"""
-
 from __future__ import annotations
 
 import os
 import re
 from typing import Any
 
+from tools.houyi_cli_adapter import HouyiCliClient, create_houyi_cli_client_from_env
 from tools.mcp_stdio_adapter import MCPStdioToolAdapter, create_houyi_mcp_adapter_from_env
 from tools.mcp_tool_registry import MCPToolRegistry
 
 
 class HouyiTool:
-    """Houyi 数据库只读验证工具。"""
+    """Houyi read-only validation tool."""
 
     SELECT_ONLY_PATTERN = re.compile(r"^\s*SELECT\s+", re.IGNORECASE)
     DANGEROUS_KEYWORDS = re.compile(
@@ -31,10 +25,12 @@ class HouyiTool:
         default_cluster: str = "MES",
         query_timeout: int = 30,
         tool_registry: MCPToolRegistry | None = None,
+        cli_client: HouyiCliClient | None = None,
     ):
         self.default_cluster = os.getenv("HOUYI_DEFAULT_CLUSTER", default_cluster)
         self.query_timeout = query_timeout
         self.tool_registry = tool_registry
+        self.cli_client = cli_client if cli_client is not None else create_houyi_cli_client_from_env()
         self._mcp_tools: dict[str, Any] | None = None
         self._mcp_adapter: MCPStdioToolAdapter | None = create_houyi_mcp_adapter_from_env()
 
@@ -71,6 +67,8 @@ class HouyiTool:
 
         safe_sql = self._add_limit(sql)
         try:
+            if self.cli_client is not None and self.cli_client.configured:
+                return await self.cli_client.query(safe_sql, limit=self.DEFAULT_LIMIT)
             return await self._call_mcp_query_sql(safe_sql, cluster_name)
         except Exception as exc:
             return self._failure(str(exc), cluster_name)
@@ -97,8 +95,8 @@ class HouyiTool:
     async def _direct_http_query(self, sql: str, cluster_name: str | None = None) -> dict:
         cookie = os.getenv("HOUYI_COOKIE", "")
         if not cookie:
-            return self._failure("HOUYI_COOKIE not configured", cluster_name)
-        return self._failure("Direct HTTP query not implemented, use MCP tools", cluster_name)
+            return self._failure("HOUYI_COOKIE not configured and Houyi CLI is unavailable", cluster_name)
+        return self._failure("Direct HTTP query not implemented, use Houyi CLI or MCP tools", cluster_name)
 
     def _parse_mcp_result(self, raw_result: Any) -> dict:
         if isinstance(raw_result, dict):

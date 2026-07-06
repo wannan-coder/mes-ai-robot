@@ -47,14 +47,14 @@ class GraphifyClient:
 
     def __init__(self, graph_path: str):
         self.graph_path = Path(graph_path)
-        self._graph: nx.DiGraph | None = None
+        self._graph: nx.Graph | nx.DiGraph | None = None
         self._nodes_cache: dict[str, GraphNode] = {}
         self._raw_data: dict | None = None
         self._label_index: dict[str, set[str]] = defaultdict(set)
         self._source_file_index: dict[str, set[str]] = defaultdict(set)
         self._community_index: dict[int, set[str]] = defaultdict(set)
 
-    def _load_graph(self) -> nx.DiGraph:
+    def _load_graph(self) -> nx.Graph | nx.DiGraph:
         if self._graph is not None:
             return self._graph
         if not self.graph_path.exists():
@@ -85,7 +85,7 @@ class GraphifyClient:
                 self._community_index[int(node.community)].add(str(node_id))
 
     @property
-    def graph(self) -> nx.DiGraph:
+    def graph(self) -> nx.Graph | nx.DiGraph:
         return self._load_graph()
 
     def get_stats(self) -> dict:
@@ -174,15 +174,23 @@ class GraphifyClient:
                 return {"error": f"Node not found: {node_id}"}
             node_key = matched[0].id
         node = self._nodes_cache[node_key]
-        incoming = [self._edge(pred, node_key, graph.edges[pred, node_key]) for pred in graph.predecessors(node_key)]
-        outgoing = [self._edge(node_key, succ, graph.edges[node_key, succ]) for succ in graph.successors(node_key)]
+        if graph.is_directed():
+            incoming = [self._edge(pred, node_key, graph.edges[pred, node_key]) for pred in graph.predecessors(node_key)]
+            outgoing = [self._edge(node_key, succ, graph.edges[node_key, succ]) for succ in graph.successors(node_key)]
+            in_degree = graph.in_degree(node_key)
+            out_degree = graph.out_degree(node_key)
+        else:
+            incoming = []
+            outgoing = [self._edge(node_key, neighbor, graph.edges[node_key, neighbor]) for neighbor in graph.neighbors(node_key)]
+            in_degree = graph.degree(node_key)
+            out_degree = graph.degree(node_key)
         return {
             "node": node,
             "incoming_edges": incoming,
             "outgoing_edges": outgoing,
             "degree": graph.degree(node_key),
-            "in_degree": graph.in_degree(node_key),
-            "out_degree": graph.out_degree(node_key),
+            "in_degree": in_degree,
+            "out_degree": out_degree,
         }
 
     def find_shortest_path(self, source_keyword: str, target_keyword: str) -> GraphPath | None:

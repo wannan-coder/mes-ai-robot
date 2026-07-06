@@ -9,7 +9,11 @@ from tools.sanitizer import sanitize_text
 
 
 class FakeLogSearchTool(LogSearchTool):
-    async def search(self, time_window, keywords, service=None, trace_id=None, limit=50):
+    @property
+    def configured(self):
+        return True
+
+    async def search(self, time_window, keywords, service=None, trace_id=None, request_id=None, limit=50):
         return [LogHit(service="lc-pms", trace_id=trace_id or "tid-1", message=sanitize_text("Data too long token=abcdefghijklmnopqrstuvwxyz1234567890"))]
 
 
@@ -19,6 +23,7 @@ class LogSearchTest(unittest.IsolatedAsyncioTestCase):
         evidence = await LogSearchNode(FakeLogSearchTool()).collect(case)
         self.assertEqual("gap", evidence[0].type)
         self.assertIn("disabled", evidence[0].summary)
+        self.assertEqual("log_disabled", evidence[0].content["reason_code"])
 
     async def test_collects_hits_when_allowed(self):
         case = InvestigationCase(user_input="报错", time_window="今天上午", entities={"trace_id": "abc", "field": "clinical_situation"})
@@ -26,14 +31,13 @@ class LogSearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("log", evidence[0].type)
         self.assertEqual("abc", evidence[0].content["hits"][0]["trace_id"])
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz1234567890", evidence[0].content["hits"][0]["message"])
+        self.assertEqual("trace_exact", evidence[0].content["plan"]["mode"])
 
     async def test_missing_config_returns_gap(self):
         case = InvestigationCase(user_input="报错", time_window="今天上午", entities={"field": "clinical_situation"})
         evidence = await LogSearchNode(LogSearchTool(base_url="", token="", index="")).collect(case, allow_log_search=True)
         self.assertEqual("gap", evidence[0].type)
-        self.assertIn("not connected", evidence[0].summary)
-
-
+        self.assertEqual("log_profile_missing", evidence[0].content["reason_code"])
 
     async def test_adapter_receives_query_and_tool_sanitizes_hits(self):
         adapter = FakeLogSearchAdapter([
@@ -47,6 +51,34 @@ class LogSearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["clinical_situation"], adapter.queries[0].keywords)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz1234567890", hits[0].message)
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz1234567890", hits[0].raw["cookie"])
+
+    async def test_missing_trace_uses_keyword_time_plan(self):
+        adapter = FakeLogSearchAdapter([])
+        case = InvestigationCase(
+            user_input="今天上午 patientId:4 报错 Data too long",
+            time_window="今天上午",
+            entities={"patient_id": "4", "error_type": "Data too long", "field": "clinical_situation"},
+        )
+
+        evidence = await LogSearchNode(LogSearchTool(adapter=adapter)).collect(case, allow_log_search=True)
+
+        self.assertEqual("gap", evidence[0].type)
+        self.assertEqual("log_no_hits", evidence[0].content["reason_code"])
+        self.assertEqual("keyword_time", evidence[0].content["plan"]["mode"])
+        self.assertEqual("今天上午", adapter.queries[0].time_window)
+        self.assertIsNone(adapter.queries[0].trace_id)
+
+    async def test_no_time_no_trace_defaults_to_recent_two_hours(self):
+        adapter = FakeLogSearchAdapter([])
+        case = InvestigationCase(
+            user_input="报错 Data too long",
+            entities={"error_type": "Data too long", "field": "clinical_situation"},
+        )
+
+        evidence = await LogSearchNode(LogSearchTool(adapter=adapter)).collect(case, allow_log_search=True)
+
+        self.assertEqual("最近2小时", adapter.queries[0].time_window)
+        self.assertEqual("最近2小时", evidence[0].content["plan"]["time_window"]["raw"])
 
 if __name__ == "__main__":
     unittest.main()

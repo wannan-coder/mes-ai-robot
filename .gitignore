@@ -130,3 +130,5 @@ site/
 
 # Claude Code
 .claude/worktrees/
+# Support diagnosis runtime data
+data/diagnosis/

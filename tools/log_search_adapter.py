@@ -22,6 +22,7 @@ class LogSearchQuery:
     keywords: list[str]
     service: str | None = None
     trace_id: str | None = None
+    request_id: str | None = None
     limit: int = 50
 
 
@@ -66,6 +67,7 @@ class ConfigurableHttpLogSearchAdapter:
             "keywords": query.keywords,
             "service": query.service,
             "trace_id": query.trace_id,
+            "request_id": query.request_id,
             "limit": min(query.limit, 100),
         }
         headers = {"Authorization": f"Bearer {self.token}"}

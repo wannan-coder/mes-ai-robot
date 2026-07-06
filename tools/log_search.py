@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from models.support_diagnosis_models import Evidence, InvestigationCase
+from services.log_search_plan import LogSearchPlanner
+from tools.elasticsearch_cli_adapter import create_elasticsearch_cli_adapter_from_env
 from tools.log_search_adapter import ConfigurableHttpLogSearchAdapter, LogHit, LogSearchAdapter, LogSearchQuery
 from tools.sanitizer import sanitize_dict, sanitize_text
 
@@ -14,7 +16,7 @@ class LogSearchTool:
         timeout_seconds: float = 10,
         adapter: LogSearchAdapter | None = None,
     ) -> None:
-        self.adapter = adapter or ConfigurableHttpLogSearchAdapter(
+        self.adapter = adapter or create_elasticsearch_cli_adapter_from_env() or ConfigurableHttpLogSearchAdapter(
             base_url=base_url,
             token=token,
             index=index,
@@ -22,7 +24,7 @@ class LogSearchTool:
         )
         self.base_url = getattr(self.adapter, "base_url", "")
         self.token = getattr(self.adapter, "token", "")
-        self.index = getattr(self.adapter, "index", "")
+        self.index = getattr(self.adapter, "index", getattr(getattr(self.adapter, "profile", None), "index", ""))
 
     @property
     def configured(self) -> bool:
@@ -34,6 +36,7 @@ class LogSearchTool:
         keywords: list[str],
         service: str | None = None,
         trace_id: str | None = None,
+        request_id: str | None = None,
         limit: int = 50,
     ) -> list[LogHit]:
         if not self.configured:
@@ -43,6 +46,7 @@ class LogSearchTool:
             keywords=keywords,
             service=service,
             trace_id=trace_id,
+            request_id=request_id,
             limit=limit,
         )
         hits = await self.adapter.search(query)
@@ -59,25 +63,38 @@ class LogSearchTool:
 
 
 class LogSearchNode:
-    def __init__(self, tool: LogSearchTool | None = None) -> None:
+    def __init__(self, tool: LogSearchTool | None = None, planner: LogSearchPlanner | None = None) -> None:
         self.tool = tool or LogSearchTool()
+        self.planner = planner or LogSearchPlanner()
 
     async def collect(self, case: InvestigationCase, allow_log_search: bool = False) -> list[Evidence]:
-        keywords = [value for value in (case.entities.get("error_type"), case.entities.get("field")) if value]
+        plan = self.planner.plan(case)
+        keywords = plan.keywords
         if not allow_log_search:
-            return [Evidence(type="gap", source="LogSearch", summary="Log search disabled", content={"keywords": keywords}, confidence=0.0)]
+            return [Evidence(type="gap", source="LogSearch", summary="Log search disabled", content={"reason_code": "log_disabled", "plan": plan.model_dump()}, confidence=0.0)]
+        if not self.tool.configured:
+            return [Evidence(type="gap", source="LogSearch", summary="Log platform not configured", content={"reason_code": "log_profile_missing", "plan": plan.model_dump()}, confidence=0.0)]
+        if not (plan.trace_id or plan.request_id or plan.keywords):
+            return [Evidence(type="gap", source="LogSearch", summary="Log query is too broad", content={"reason_code": "log_query_too_broad", "plan": plan.model_dump()}, confidence=0.0)]
         try:
-            hits = await self.tool.search(case.time_window, keywords, trace_id=case.entities.get("trace_id"))
+            hits = await self.tool.search(
+                plan.time_window.raw,
+                keywords,
+                trace_id=plan.trace_id,
+                request_id=plan.request_id,
+                service=plan.service,
+                limit=plan.limit,
+            )
         except TimeoutError as exc:
-            return [Evidence(type="gap", source="LogSearch", summary="Log search timeout", content={"error": str(exc), "keywords": keywords}, confidence=0.0)]
+            return [Evidence(type="gap", source="LogSearch", summary="Log search timeout", content={"reason_code": "log_query_failed", "error": str(exc), "plan": plan.model_dump()}, confidence=0.0)]
         except Exception as exc:
-            return [Evidence(type="gap", source="LogSearch", summary="Log search failed", content={"error": str(exc), "keywords": keywords}, confidence=0.0)]
+            return [Evidence(type="gap", source="LogSearch", summary="Log search failed", content={"reason_code": "log_query_failed", "error": str(exc), "plan": plan.model_dump()}, confidence=0.0)]
         if not hits:
-            return [Evidence(type="gap", source="LogSearch", summary="Log platform not connected or no hits", content={"keywords": keywords}, confidence=0.0)]
+            return [Evidence(type="gap", source="LogSearch", summary="Log query returned no hits", content={"reason_code": "log_no_hits", "plan": plan.model_dump()}, confidence=0.0)]
         return [Evidence(
             type="log",
             source="LogSearch",
             summary=f"Found {len(hits)} log hits",
-            content={"hits": [hit.__dict__ for hit in hits[:20]]},
+            content={"reason_code": "log_success", "plan": plan.model_dump(), "hits": [hit.__dict__ for hit in hits[:20]]},
             confidence=0.8,
         )]
