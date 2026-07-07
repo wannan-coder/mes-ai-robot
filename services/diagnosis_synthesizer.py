@@ -84,9 +84,9 @@ class DiagnosisSynthesizer:
         if "sql_auth_failed" in reason_codes:
             parts.append("Houyi 登录态失效，数据库验证未完成")
         if "sql_template_not_applicable" in reason_codes:
-            parts.append("当前线索暂不适用 Houyi 模板")
+            parts.append("当前缺少可确认业务锚点，Houyi 暂未形成数据库验证证据")
         if "sql_not_primary_path" in reason_codes:
-            parts.append("当前场景不是 Houyi 数据库验证主路径")
+            parts.append("当前缺少可确认业务锚点，Houyi 暂未形成数据库验证证据")
         if not parts and gaps:
             parts.append("仍存在证据缺口")
         return "；".join(parts) + ("。" if parts else "")
@@ -96,6 +96,7 @@ class DiagnosisSynthesizer:
         slot_map = {
             "time_window": "补充问题发生时间窗口",
             "business_anchor": "补充 patientId、orderId、visitId、traceId 或接口路径",
+            "confirm_business_anchor": "确认候选患者、订单或就诊记录后继续排查",
             "error_message": "补充完整错误文本或截图 OCR 文本",
         }
         for slot in case.missing_slots:
@@ -125,9 +126,9 @@ class DiagnosisSynthesizer:
                 elif "sql_template_missing" in reason_codes:
                     actions.append("补充 patientId、visitId 或字段信息以匹配 Houyi 只读模板")
                 elif "sql_template_not_applicable" in reason_codes:
-                    actions.append("补充 patientId、orderId 或 visitId 后再进行 Houyi 数据验证")
+                    actions.append("补充或确认 patientId、orderId、visitId、患者姓名、门诊流水号等业务锚点后再进行 Houyi 数据验证")
                 elif "sql_not_primary_path" in reason_codes:
-                    actions.append("补充 traceId/requestId、具体时间或上游接口耗时后继续日志/APM 排查")
+                    actions.append("优先补充 traceId/requestId、具体时间或可确认业务锚点；拿到业务 ID 后可继续 Houyi 数据验证")
                 else:
                     actions.append("复核 Houyi 只读模板执行结果")
             elif source in {"Graphify", "GraphRAG"}:

@@ -130,6 +130,9 @@ readiness 会检查关键节点是否存在，例如 `DiagnosisRuntimeGraph`、`
 - 默认 `allow_sql=false`，不会执行 Houyi SQL。
 - 日志返回内容会进行手机号、身份证、token、cookie、长密钥脱敏。
 - Houyi SQL 必须命中白名单模板和表字段白名单。
+- Houyi 可用于两类动作：先根据患者姓名、门诊流水号等自然语言线索解析候选业务锚点，再在确认唯一业务 ID 后做业务数据观测。
+- 患者姓名、手机号尾号、机构、医生等弱锚点只会产生候选证据；多候选时必须让用户确认，不能直接写成已验证根因。
+- `SUPPORT_DIAGNOSIS_EVIDENCE_LOOP_ENABLED=true` 时，诊断链路最多按 `SUPPORT_DIAGNOSIS_MAX_INVESTIGATION_ROUNDS` 执行有限多轮，让 SQL 查出的业务 ID 反哺日志/代码查询，或让日志命中的业务 ID 接力 Houyi。
 - Graphify、日志、Houyi、持久化不可用时会返回 gap evidence，不让主流程崩溃。
 
 ## 前端现状

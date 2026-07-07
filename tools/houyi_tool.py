@@ -13,6 +13,10 @@ class HouyiTool:
     """Houyi read-only validation tool."""
 
     SELECT_ONLY_PATTERN = re.compile(r"^\s*SELECT\s+", re.IGNORECASE)
+    METADATA_QUERY_PATTERN = re.compile(
+        r"^\s*SHOW\s+(?:TABLES\s+LIKE\s+'[A-Za-z0-9_%]+'|COLUMNS\s+FROM\s+`?[A-Za-z0-9_]+`?)\s*;?\s*$",
+        re.IGNORECASE,
+    )
     DANGEROUS_KEYWORDS = re.compile(
         r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|GRANT|REVOKE)\b",
         re.IGNORECASE,
@@ -69,6 +73,18 @@ class HouyiTool:
         try:
             if self.cli_client is not None and self.cli_client.configured:
                 return await self.cli_client.query(safe_sql, limit=self.DEFAULT_LIMIT)
+            return await self._call_mcp_query_sql(safe_sql, cluster_name)
+        except Exception as exc:
+            return self._failure(str(exc), cluster_name)
+
+    async def execute_metadata_query(self, sql: str, cluster_name: str | None = None) -> dict:
+        """Execute tightly-scoped schema inspection SQL."""
+        safe_sql = sql.strip().rstrip(";")
+        if not self.METADATA_QUERY_PATTERN.match(safe_sql):
+            return self._failure("Only SHOW TABLES LIKE and SHOW COLUMNS FROM metadata queries are allowed", cluster_name)
+        try:
+            if self.cli_client is not None and self.cli_client.configured:
+                return await self.cli_client.query(safe_sql, limit=self.MAX_LIMIT)
             return await self._call_mcp_query_sql(safe_sql, cluster_name)
         except Exception as exc:
             return self._failure(str(exc), cluster_name)

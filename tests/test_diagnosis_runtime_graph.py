@@ -65,6 +65,31 @@ class AuthFailedHouyiVerifier:
         )
 
 
+class TextToSQLHouyiVerifier:
+    def __init__(self):
+        self.called = False
+
+    async def execute_template(self, template_name, params, allow_sql=False):
+        raise AssertionError("fixed template should not be used")
+
+    async def execute_text_to_sql(self, case, allow_sql=False):
+        self.called = True
+        return [
+            Evidence(
+                type="sql",
+                source="Houyi",
+                summary="schema observed",
+                content={"reason_code": "sql_schema_observed", "root_cause_confirmed": False},
+            ),
+            Evidence(
+                type="gap",
+                source="Houyi",
+                summary="missing business id",
+                content={"reason_code": "sql_template_not_applicable"},
+            ),
+        ]
+
+
 class FakeQueryExpander:
     async def expand_case(self, case):
         case.entities["external_service"] = "顺丰"
@@ -303,6 +328,20 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         actions = " ".join(response.next_actions)
         self.assertIn("traceId/requestId", actions)
         self.assertNotIn("patientId、orderId 或 visitId", actions)
+
+    async def test_template_gap_can_fallback_to_controlled_text_to_sql(self):
+        houyi = TextToSQLHouyiVerifier()
+        runtime = self._runtime(log_search_node=NoHitLogNode(), houyi_verifier=houyi)
+
+        response = await runtime.run(SupportDiagnosisRequest(
+            message="刚才 traceId=abc123 Data too long for column clinical_situation",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        self.assertTrue(houyi.called)
+        reason_codes = [item.content.get("reason_code") for item in response.evidence if item.source == "Houyi"]
+        self.assertIn("sql_schema_observed", reason_codes)
+        self.assertIn("sql_template_not_applicable", reason_codes)
 
     async def test_stream_contains_started_steps_and_final(self):
         runtime = self._runtime(log_search_node=NoHitLogNode())

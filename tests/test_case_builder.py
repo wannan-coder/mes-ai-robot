@@ -98,6 +98,31 @@ class CaseBuilderTest(unittest.TestCase):
         self.assertNotEqual("fields.app", case.entities.get("field"))
         self.assertTrue(all(item.value != "fields.app" for item in case.clues.fields))
 
+    def test_extracts_patient_name_as_weak_business_anchor(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="患者王小波今天上午提交订单失败"
+        ))
+
+        self.assertEqual("王小波", case.entities["patient_name"])
+        self.assertEqual("王小波", case.clues.patient_name.value)
+        self.assertEqual("medium", case.clues.patient_name.confidence)
+        self.assertEqual("今天上午", case.time_window)
+        self.assertIn("失败", case.entities["error_type"])
+        self.assertNotIn("business_anchor", case.missing_slots)
+        self.assertNotIn("patient_id", case.entities)
+
+    def test_extracts_phone_suffix_register_no_and_staff_clues(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="今天下午 手机号后四位1234 的患者 门诊流水号 ABC123 机构杭州门店 医生陈杰 保存失败"
+        ))
+
+        self.assertEqual("1234", case.entities["phone_suffix"])
+        self.assertEqual("ABC123", case.entities["register_no"])
+        self.assertEqual("杭州门店", case.entities["organization_name"])
+        self.assertEqual("陈杰", case.entities["doctor_name"])
+        self.assertEqual("1234", case.clues.phone_suffix.value)
+        self.assertEqual("ABC123", case.clues.register_no.value)
+
 
 if __name__ == "__main__":
     unittest.main()

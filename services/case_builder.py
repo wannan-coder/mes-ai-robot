@@ -28,6 +28,11 @@ class CaseBuilder:
         "task_id": ("taskId", "task_id", "任务ID"),
     }
     BUSINESS_ID_KEYS = {"patient_id", "order_id", "visit_id", "work_order_id", "task_id"}
+    PATIENT_NAME_PATTERN = re.compile(r"(?:患者(?:姓名)?|病人(?:姓名)?|客户(?:姓名)?)\s*[:=：]?\s*([\u4e00-\u9fa5]{2,8})")
+    PHONE_SUFFIX_PATTERN = re.compile(r"(?:手机号|手机|电话)(?:后四位|尾号|后4位)?\s*[:=：]?\s*(\d{4,11})")
+    REGISTER_NO_PATTERN = re.compile(r"(?:门诊流水号|流水号|登记号|registerNo|register_no)\s*[:=：]?\s*([A-Za-z0-9_.-]+)", re.IGNORECASE)
+    ORG_PATTERN = re.compile(r"(?:机构|门店|医院|诊所)\s*[:=：]?\s*([\u4e00-\u9fa5A-Za-z0-9_-]{2,30})")
+    DOCTOR_PATTERN = re.compile(r"(?:医生|医师)\s*[:=：]?\s*([\u4e00-\u9fa5]{2,8})")
     ERROR_KEYWORDS = [
         "MysqlDataTruncation", "Data too long", "Error updating database", "Exception",
         "timeout", "failed", "报错", "异常", "失败", "超时", "状态不一致",
@@ -59,6 +64,9 @@ class CaseBuilder:
             value = self._extract_named_value(text, aliases, allow_adjacent_digits=normalized in self.BUSINESS_ID_KEYS)
             if value:
                 entities[normalized] = value
+
+        business_text_clues = self._extract_business_text_clues(text)
+        entities.update({key: value for key, value in business_text_clues.items() if value and key not in entities})
 
         api_paths = self.API_PATTERN.findall(text)
         if api_paths:
@@ -105,6 +113,7 @@ class CaseBuilder:
             api_names,
             external_services,
             problem_families,
+            business_text_clues,
         )
 
         return InvestigationCase(
@@ -198,6 +207,39 @@ class CaseBuilder:
                 services.append(canonical)
         return list(dict.fromkeys(services))
 
+    def _extract_business_text_clues(self, text: str) -> dict[str, str]:
+        clues: dict[str, str] = {}
+        patient_name = self._first_group(self.PATIENT_NAME_PATTERN, text)
+        if patient_name and patient_name not in {"患者ID", "患者编号"}:
+            patient_name = self._clean_patient_name(patient_name)
+        if patient_name and patient_name not in {"患者ID", "患者编号"}:
+            clues["patient_name"] = patient_name
+        phone = self._first_group(self.PHONE_SUFFIX_PATTERN, text)
+        if phone:
+            clues["phone_suffix"] = phone[-4:] if len(phone) > 4 else phone
+        register_no = self._first_group(self.REGISTER_NO_PATTERN, text)
+        if register_no and register_no.lower() not in {"接口", "生成", "超时"}:
+            clues["register_no"] = self._clean_value(register_no)
+        organization_name = self._first_group(self.ORG_PATTERN, text)
+        if organization_name:
+            clues["organization_name"] = organization_name
+        doctor_name = self._first_group(self.DOCTOR_PATTERN, text)
+        if doctor_name:
+            clues["doctor_name"] = doctor_name
+        return clues
+
+    def _first_group(self, pattern: re.Pattern, text: str) -> str:
+        match = pattern.search(text)
+        return self._clean_value(match.group(1)) if match else ""
+
+    def _clean_patient_name(self, value: str) -> str:
+        cleaned = value
+        for marker in ("今天", "昨天", "昨日", "前天", "上午", "下午", "晚上", "凌晨", "刚才", "最近"):
+            index = cleaned.find(marker)
+            if index >= 0:
+                cleaned = cleaned[:index]
+        return cleaned[:4] if len(cleaned) > 4 else cleaned
+
     def _problem_families(
         self,
         entities: dict[str, str],
@@ -217,7 +259,8 @@ class CaseBuilder:
         if not time_window:
             missing.append("time_window")
         has_service_api_anchor = bool(entities.get("service") and entities.get("api_name"))
-        if not any(k in entities for k in ("patient_id", "order_id", "visit_id", "trace_id", "request_id", "api_path", "jira_key")) and not has_service_api_anchor:
+        has_business_text_anchor = any(k in entities for k in ("patient_name", "phone_suffix", "register_no", "organization_name", "doctor_name"))
+        if not any(k in entities for k in ("patient_id", "order_id", "visit_id", "trace_id", "request_id", "api_path", "jira_key")) and not has_service_api_anchor and not has_business_text_anchor:
             missing.append("business_anchor")
         if not (entities.get("error_type") or entities.get("field") or any(word in text for word in ("报错", "异常", "失败"))):
             missing.append("error_message")
@@ -234,6 +277,7 @@ class CaseBuilder:
         api_names: list[str],
         external_services: list[str],
         problem_families: list[str],
+        business_text_clues: dict[str, str],
     ) -> ExtractedClues:
         clues = ExtractedClues(
             time_window=TimeWindow(raw=time_window, confidence="high" if time_window else "low"),
@@ -242,6 +286,14 @@ class CaseBuilder:
             value = entities.get(key)
             if value:
                 setattr(clues, key, ClueValue(value=value, source="rule", confidence="high", reason=f"matched {key} in user input"))
+        weak_text_keys = ("patient_name", "phone_suffix", "organization_name", "doctor_name")
+        for key in weak_text_keys:
+            value = business_text_clues.get(key) or entities.get(key)
+            if value:
+                setattr(clues, key, ClueValue(value=value, source="rule", confidence="medium", reason=f"matched weak business anchor {key}"))
+        register_no = business_text_clues.get("register_no") or entities.get("register_no")
+        if register_no:
+            clues.register_no = ClueValue(value=register_no, source="rule", confidence="medium", reason="matched register number")
         clues.error_keywords = [
             ClueValue(value=value, source="rule", confidence="high", reason="matched error keyword")
             for value in error_keywords

@@ -30,6 +30,16 @@ class AuthFailedHouyiTool:
         }
 
 
+class CandidateHouyiTool:
+    def __init__(self, rows):
+        self.rows = rows
+        self.sql = ""
+
+    async def execute_safe_query(self, sql, cluster_name=None):
+        self.sql = sql
+        return {"success": True, "data": self.rows, "row_count": len(self.rows), "cluster": "MES"}
+
+
 class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_by_default(self):
         evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
@@ -134,6 +144,39 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("o.id = 123456", tool.sql)
         self.assertEqual("field_length_observation", evidence.content["diagnostic_scope"])
         self.assertFalse(evidence.content["root_cause_confirmed"])
+
+    async def test_patients_by_name_is_candidate_resolution(self):
+        tool = CandidateHouyiTool([{"id": 1, "name": "王小波"}, {"id": 2, "name": "王小波"}])
+        verifier = HouyiSQLVerifier(tool)
+        case = type("Case", (), {"entities": {"patient_name": "王小波"}, "clues": None})()
+
+        evidence = (await verifier.resolve_anchor(case, allow_sql=True))[0]
+
+        self.assertEqual("sql", evidence.type)
+        self.assertEqual("candidate_resolution", evidence.content["diagnostic_scope"])
+        self.assertFalse(evidence.content["root_cause_confirmed"])
+        self.assertIn("WHERE name = '王小波'", tool.sql)
+        self.assertIn("LIMIT 10", tool.sql)
+
+    async def test_order_status_is_business_observation_not_root_cause(self):
+        evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
+            "order_status_by_order_id",
+            {"order_id": 123456},
+            allow_sql=True,
+        )
+
+        self.assertEqual("business_observation", evidence.content["diagnostic_scope"])
+        self.assertFalse(evidence.content["root_cause_confirmed"])
+
+    async def test_patient_name_template_rejects_unsafe_value(self):
+        evidence = await HouyiSQLVerifier(FakeHouyiTool()).execute_template(
+            "patients_by_name",
+            {"patient_name": "王小波'; DROP TABLE ace_patients; --"},
+            allow_sql=True,
+        )
+
+        self.assertEqual("gap", evidence.type)
+        self.assertEqual("sql_template_missing", evidence.content["reason_code"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Any, Callable, Awaitable
@@ -383,7 +384,7 @@ class WeChatWebSocketService:
             stream_id=msg_id or req_id or self._make_req_id(),
             chat_type=chat_type,
             chat_id=body.get("chatid"),
-            content=text.get("content") or "",
+            content=self._strip_leading_mention(text.get("content") or ""),
             mentioned_list=mentioned_list,
         )
 
@@ -508,6 +509,29 @@ class WeChatWebSocketService:
             finish=True,
         )
 
+    async def send_markdown_response(self, req_id: str, content: str) -> bool:
+        """发送企业微信 markdown 普通回复。"""
+        if not self._ws_is_open():
+            print("[ERROR] WebSocket未连接")
+            return False
+
+        payload = {
+            "cmd": "aibot_respond_msg",
+            "headers": {"req_id": req_id},
+            "body": {
+                "msgtype": "markdown",
+                "markdown": {"content": content},
+            },
+        }
+        try:
+            await self._ws.send(json.dumps(payload, ensure_ascii=False))
+            self._log_message("send", {"cmd": "aibot_respond_msg", "msgtype": "markdown", "req_id": req_id, "content": content[:100]})
+            return True
+        except Exception as e:
+            print(f"[ERROR] 发送Markdown消息失败: {e}")
+            self._log_message("error", {"action": "send_markdown", "error": str(e)})
+            return False
+
     def _build_stream_payload(self, msg: WSSendMessage) -> str:
         payload = {
             "cmd": msg.cmd,
@@ -576,6 +600,9 @@ class WeChatWebSocketService:
             return f"{type(exc).__name__}: HTTP {status_code}"
         text = str(exc)
         return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+    def _strip_leading_mention(self, content: str) -> str:
+        return re.sub(r"^\s*@\S+\s*", "", content or "").strip()
 
     async def send_card_message(self, user_id: str, card_type: str, card_data: dict[str, Any]) -> bool:
         """发送卡片消息"""

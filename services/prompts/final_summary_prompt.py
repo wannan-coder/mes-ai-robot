@@ -18,7 +18,7 @@ FINAL_SUMMARY_PROMPT = """你是 MES 技术支持诊断助手。
 14. gap_reason_codes 中的 sql_auth_failed 表示 Houyi 登录态失效，必须表达为数据库验证未完成，不能写成数据库已验证。
 15. probable 或 insufficient 场景禁止使用“已确认根因”。
 16. sql evidence 中 root_cause_confirmed=false 时，只能说明 Houyi 模板已执行并返回观测数据；不得声称 SQL 已证明字段超限、容量不足或当前失败根因。
-17. gap_reason_codes 中的 sql_not_primary_path 表示当前问题不是数据库验证主路径，应建议补充 traceId/requestId、具体时间或上游接口耗时，不应建议优先补 patientId/orderId。
+17. gap_reason_codes 中的 sql_not_primary_path 表示当前缺少可确认业务锚点，Houyi 暂未形成数据库验证证据；应建议补充 traceId/requestId、具体时间、上游接口耗时或 patientId/orderId/visitId/患者姓名/门诊流水号等业务线索后继续验证。
 18. log evidence 或 gap 中若包含 attempts，必须概括说明已尝试的日志查询策略，不能只写“日志查不到”。
 19. log evidence 中 reason_code=log_context_found 或 root_cause_confirmed=false 时，只能说明查到相关上下文日志，不得声称日志已证明超时事件或根因。
 

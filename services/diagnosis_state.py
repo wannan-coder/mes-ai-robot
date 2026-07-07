@@ -15,4 +15,5 @@ class DiagnosisState(TypedDict, total=False):
     log_evidence: list[Evidence]
     sql_evidence: list[Evidence]
     gaps: list[Evidence]
+    loop_history: list[dict[str, Any]]
     final_response: DiagnosisResponse | None

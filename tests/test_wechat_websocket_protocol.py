@@ -58,6 +58,19 @@ class WeChatWebSocketProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(payload["body"]["stream"]["finish"])
         self.assertEqual("正在诊断...", payload["body"]["stream"]["content"])
 
+    async def test_send_markdown_response_uses_official_markdown_body(self):
+        service = WeChatWebSocketService()
+        service._ws = FakeSocket()
+
+        ok = await service.send_markdown_response(req_id="req-1", content="## 诊断结论\nok")
+
+        self.assertTrue(ok)
+        payload = json.loads(service._ws.sent[0])
+        self.assertEqual("aibot_respond_msg", payload["cmd"])
+        self.assertEqual("req-1", payload["headers"]["req_id"])
+        self.assertEqual("markdown", payload["body"]["msgtype"])
+        self.assertEqual("## 诊断结论\nok", payload["body"]["markdown"]["content"])
+
     async def test_official_message_callback_maps_to_internal_model(self):
         service = WeChatWebSocketService()
         service.ws_config.bot_id = "bot-1"
@@ -90,6 +103,7 @@ class WeChatWebSocketProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("req-1", message.req_id)
         self.assertEqual("msg-1", message.stream_id)
         self.assertEqual("user-1", message.user_id)
+        self.assertEqual("hello", message.content)
         self.assertIn("bot-1", message.mentioned_list)
 
 

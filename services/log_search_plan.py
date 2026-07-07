@@ -218,7 +218,7 @@ class LogSearchPlanner:
 
     def _business_terms(self, case: InvestigationCase) -> list[str]:
         values: list[str] = []
-        for key in ("patient_id", "order_id", "visit_id", "work_order_id", "task_id"):
+        for key in ("patient_id", "order_id", "visit_id", "work_order_id", "task_id", "register_no"):
             value = case.entities.get(key)
             if value:
                 values.append(str(value))

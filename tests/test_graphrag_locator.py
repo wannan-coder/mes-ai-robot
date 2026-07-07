@@ -89,6 +89,18 @@ class GraphRAGLocatorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("graph_low_value_candidate", evidence[0].content["reason_code"])
         self.assertLess(evidence[0].confidence, 0.5)
 
+    async def test_enriched_business_terms_are_graph_keywords(self):
+        tool = FakeGraphifyTool()
+        case = InvestigationCase(
+            user_input="门诊流水号 ABC123 生成失败",
+            entities={"api_name": "generateRegisterNo", "register_no": "ABC123", "order_id": "123456"},
+        )
+
+        await GraphRAGLocator(tool).locate(case)
+
+        self.assertIn("ABC123", tool.keywords)
+        self.assertIn("123456", tool.keywords)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,10 +11,13 @@ except ModuleNotFoundError:  # Local test environments may install requirements 
     StateGraph = None
 
 from models.support_diagnosis_models import DiagnosisResponse, DiagnosisStreamEvent, Evidence, InvestigationCase, SupportDiagnosisRequest
+from services.anchor_resolver import AnchorResolver
 from services.case_builder import CaseBuilder
+from services.case_enricher import CaseEnricher
 from services.diagnosis_state import DiagnosisState
 from services.diagnosis_store import DiagnosisStore
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
+from services.evidence_planner import EvidencePlanner, InvestigationAction
 from services.evidence_bundle import EvidenceBundleBuilder
 from services.evidence_store import EvidenceStore
 from services.historical_case_service import HistoricalCaseRetriever
@@ -41,6 +44,9 @@ class DiagnosisRuntimeGraph:
         diagnosis_store: DiagnosisStore | None = None,
         knowledge_store: KnowledgeStore | None = None,
         query_expander: StructuredQueryExpander | None = None,
+        anchor_resolver: AnchorResolver | None = None,
+        case_enricher: CaseEnricher | None = None,
+        evidence_planner: EvidencePlanner | None = None,
         auto_ingest: bool = True,
     ) -> None:
         self.case_builder = case_builder or CaseBuilder()
@@ -53,6 +59,11 @@ class DiagnosisRuntimeGraph:
         self.log_search_node = log_search_node or LogSearchNode()
         self.houyi_verifier = houyi_verifier or HouyiSQLVerifier()
         self.synthesizer = synthesizer or DiagnosisSynthesizer()
+        self.anchor_resolver = anchor_resolver or AnchorResolver()
+        self.case_enricher = case_enricher or CaseEnricher(self.anchor_resolver)
+        self.evidence_planner = evidence_planner or EvidencePlanner(self.anchor_resolver)
+        self.evidence_loop_enabled = os.getenv("SUPPORT_DIAGNOSIS_EVIDENCE_LOOP_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+        self.max_investigation_rounds = max(0, int(os.getenv("SUPPORT_DIAGNOSIS_MAX_INVESTIGATION_ROUNDS", "2")))
         self.llm_summarizer = EvidenceLlmSummarizer()
         self.diagnosis_store = diagnosis_store or DiagnosisStore()
         self._graph = self._build_graph()
@@ -69,6 +80,7 @@ class DiagnosisRuntimeGraph:
             "log_evidence": [],
             "sql_evidence": [],
             "gaps": [],
+            "loop_history": [],
             "final_response": None,
         }
         result = await self._graph.ainvoke(state)
@@ -89,6 +101,7 @@ class DiagnosisRuntimeGraph:
             "log_evidence": [],
             "sql_evidence": [],
             "gaps": [],
+            "loop_history": [],
             "final_response": None,
         }
         yield DiagnosisStreamEvent(event="started", title="开始诊断", status="running", message="正在初始化诊断链路")
@@ -118,6 +131,7 @@ class DiagnosisRuntimeGraph:
             ("graphify_locate", "代码图谱定位", self._graphify_locate),
             ("log_search", "日志检索", self._log_search),
             ("houyi_verify", "Houyi 数据验证", self._houyi_verify),
+            ("evidence_loop", "多轮证据规划", self._evidence_loop),
             ("synthesize", "诊断结论生成", self._synthesize),
             ("evidence_persist", "证据保存", self._evidence_persist),
         ):
@@ -181,6 +195,11 @@ class DiagnosisRuntimeGraph:
             status, message, data = self._tool_step_result(state.get("log_evidence", []), "日志已命中", "日志检索完成")
         elif step == "houyi_verify":
             status, message, data = self._tool_step_result(state.get("sql_evidence", []), "Houyi 已执行只读模板", "Houyi 数据验证完成")
+        elif step == "evidence_loop":
+            history = state.get("loop_history", [])
+            count = len(history)
+            message = f"多轮证据规划完成：执行 {count} 个补充动作" if count else "多轮证据规划完成：暂无补充动作"
+            data = {"count": count, "actions": [item.get("tool") for item in history if isinstance(item, dict)]}
         elif step == "synthesize":
             response = state.get("final_response")
             message = "诊断结论生成完成"
@@ -227,12 +246,17 @@ class DiagnosisRuntimeGraph:
             "log_disabled": "日志检索未启用",
             "sql_success": "Houyi 已执行只读模板",
             "sql_no_rows": "Houyi 模板查无记录",
+            "sql_schema_observed": "Houyi 已读取表结构",
+            "sql_text_to_sql_success": "Houyi 已执行受控 SQL",
+            "sql_text_to_sql_unavailable": "Houyi 受控 SQL 生成不可用",
+            "sql_text_to_sql_failed": "Houyi 受控 SQL 生成失败",
             "sql_template_not_applicable": "当前线索不适用 Houyi 模板",
             "sql_template_missing": "未匹配到安全 SQL 模板",
-            "sql_not_primary_path": "当前场景不是 Houyi 数据库验证主路径",
+            "sql_not_primary_path": "Houyi 暂未形成数据库验证证据",
             "sql_auth_failed": "Houyi 登录态失效",
             "sql_query_failed": "Houyi 查询失败",
             "sql_disabled": "Houyi 未启用",
+            "sql_anchor_resolution_disabled": "Houyi 锚点解析未启用",
         }
         return messages.get(reason_code, "")
 
@@ -246,6 +270,7 @@ class DiagnosisRuntimeGraph:
         builder.add_node("graphify_locate", self._graphify_locate)
         builder.add_node("log_search", self._log_search)
         builder.add_node("houyi_verify", self._houyi_verify)
+        builder.add_node("evidence_loop", self._evidence_loop)
         builder.add_node("synthesize", self._synthesize)
         builder.add_node("evidence_persist", self._evidence_persist)
         builder.add_edge(START, "case_build")
@@ -254,7 +279,8 @@ class DiagnosisRuntimeGraph:
         builder.add_edge("knowledge_retrieve", "graphify_locate")
         builder.add_edge("graphify_locate", "log_search")
         builder.add_edge("log_search", "houyi_verify")
-        builder.add_edge("houyi_verify", "synthesize")
+        builder.add_edge("houyi_verify", "evidence_loop")
+        builder.add_edge("evidence_loop", "synthesize")
         builder.add_edge("synthesize", "evidence_persist")
         builder.add_edge("evidence_persist", END)
         return builder.compile()
@@ -307,11 +333,80 @@ class DiagnosisRuntimeGraph:
         if not template_name:
             if self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
                 reason_code = str(params.get("reason_code") or "sql_template_not_applicable")
+                if reason_code != "sql_not_primary_path" and hasattr(self.houyi_verifier, "execute_text_to_sql"):
+                    result = await self.houyi_verifier.execute_text_to_sql(case, allow_sql=True)
+                    return {"sql_evidence": result if isinstance(result, list) else [result]}
                 return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="No matching Houyi template for extracted entities", content={"reason_code": reason_code, **params}, confidence=0.0)]}
             return {"sql_evidence": []}
         if not self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED"):
             return {"sql_evidence": [Evidence(type="gap", source="Houyi", summary="Houyi SQL execution disabled", content={"template": template_name}, confidence=0.0)]}
         return {"sql_evidence": [await self.houyi_verifier.execute_template(template_name, params, allow_sql=True)]}
+
+    async def _evidence_loop(self, state: DiagnosisState) -> DiagnosisState:
+        if not self.evidence_loop_enabled or self.max_investigation_rounds <= 0:
+            return {"loop_history": []}
+        case = self._case(state)
+        request = state["request"]
+        history: list[InvestigationAction] = []
+        self.case_enricher.enrich(case, self._all_evidence(state))
+        for _ in range(self.max_investigation_rounds):
+            action = self.evidence_planner.plan_next(case, self._all_evidence(state), history)
+            if action.tool == "stop":
+                break
+            evidence_items = await self._execute_investigation_action(action, state, request)
+            history.append(action)
+            if not evidence_items:
+                break
+            self._append_loop_evidence(state, action, evidence_items)
+            added = self.case_enricher.enrich(case, evidence_items)
+            if action.tool != "houyi_anchor" and not added:
+                break
+        return {
+            "case": case,
+            "graph_evidence": state.get("graph_evidence", []),
+            "log_evidence": state.get("log_evidence", []),
+            "sql_evidence": state.get("sql_evidence", []),
+            "gaps": state.get("gaps", []),
+            "loop_history": [item.__dict__ for item in history],
+        }
+
+    async def _execute_investigation_action(self, action: InvestigationAction, state: DiagnosisState, request: SupportDiagnosisRequest) -> list[Evidence]:
+        case = self._case(state)
+        allow_sql = self._effective_allow(request.options.allow_sql, "HOUYI_AUTO_ENABLED")
+        allow_log_search = self._effective_allow(request.options.allow_log_search, "LOG_SEARCH_AUTO_ENABLED")
+        if action.tool in {"houyi_anchor", "houyi_observe"} and not allow_sql:
+            return []
+        if action.tool == "houyi_anchor" and hasattr(self.houyi_verifier, "resolve_anchor"):
+            return await self.houyi_verifier.resolve_anchor(case, allow_sql=allow_sql)
+        if action.tool == "houyi_observe":
+            if hasattr(self.houyi_verifier, "observe_business"):
+                return await self.houyi_verifier.observe_business(case, allow_sql=allow_sql)
+            template_name, params = self._houyi_template(case)
+            if template_name and hasattr(self.houyi_verifier, "execute_template"):
+                return [await self.houyi_verifier.execute_template(template_name, params, allow_sql=allow_sql)]
+        if action.tool == "log_search":
+            if not allow_log_search:
+                return []
+            return await self.log_search_node.collect(case, allow_log_search)
+        if action.tool == "graphify":
+            return await self.graphrag_locator.locate(case)
+        return []
+
+    def _append_loop_evidence(self, state: DiagnosisState, action: InvestigationAction, evidence_items: list[Evidence]) -> None:
+        if action.tool in {"houyi_anchor", "houyi_observe"}:
+            state.setdefault("sql_evidence", []).extend(evidence_items)
+        elif action.tool == "log_search":
+            state.setdefault("log_evidence", []).extend(evidence_items)
+        elif action.tool == "graphify":
+            state.setdefault("graph_evidence", []).extend(evidence_items)
+        else:
+            state.setdefault("gaps", []).extend(evidence_items)
+
+    def _all_evidence(self, state: DiagnosisState) -> list[Evidence]:
+        evidence: list[Evidence] = []
+        for key in ("memory_evidence", "knowledge_evidence", "graph_evidence", "log_evidence", "sql_evidence", "gaps"):
+            evidence.extend(state.get(key, []))
+        return evidence
 
     async def _synthesize(self, state: DiagnosisState) -> DiagnosisState:
         case = self._case(state)
@@ -433,6 +528,7 @@ class _SequentialDiagnosisGraph:
             self.runtime._graphify_locate,
             self.runtime._log_search,
             self.runtime._houyi_verify,
+            self.runtime._evidence_loop,
             self.runtime._synthesize,
             self.runtime._evidence_persist,
         ):

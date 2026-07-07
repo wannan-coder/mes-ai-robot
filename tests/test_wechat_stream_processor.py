@@ -15,9 +15,11 @@ from tasks.wechat_stream_processor import WeChatStreamProcessor
 class FakeWebSocketService:
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.markdown_should_fail = False
 
     async def send_stream_chunk(self, req_id: str, stream_id: str, content: str, seq: int, finish: bool = False) -> bool:
         self.sent.append({
+            "kind": "stream",
             "req_id": req_id,
             "stream_id": stream_id,
             "content": content,
@@ -27,7 +29,13 @@ class FakeWebSocketService:
         return True
 
     async def send_complete_response(self, req_id: str, stream_id: str, content: str) -> bool:
-        self.sent.append({"req_id": req_id, "stream_id": stream_id, "content": content, "seq": 1, "finish": True})
+        self.sent.append({"kind": "stream", "req_id": req_id, "stream_id": stream_id, "content": content, "seq": 1, "finish": True})
+        return True
+
+    async def send_markdown_response(self, req_id: str, content: str) -> bool:
+        if self.markdown_should_fail:
+            return False
+        self.sent.append({"kind": "markdown", "req_id": req_id, "content": content, "finish": True})
         return True
 
 
@@ -99,14 +107,38 @@ class WeChatStreamProcessorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("wechat_ws", request.source)
         self.assertTrue(request.options.allow_sql)
         self.assertTrue(request.options.allow_log_search)
-        self.assertGreaterEqual(len(ws.sent), 2)
-        self.assertEqual([item["seq"] for item in ws.sent], list(range(1, len(ws.sent) + 1)))
+        stream_items = [item for item in ws.sent if item["kind"] == "stream"]
+        markdown_items = [item for item in ws.sent if item["kind"] == "markdown"]
+        self.assertGreaterEqual(len(stream_items), 2)
+        self.assertEqual([item["seq"] for item in stream_items], list(range(1, len(stream_items) + 1)))
+        self.assertTrue(stream_items[-1]["finish"])
+        self.assertIn("【诊断过程】", stream_items[-1]["content"])
+        self.assertIn("线索抽取完成", stream_items[-1]["content"])
+        self.assertEqual(1, len(markdown_items))
+        self.assertIn("## 诊断结论", markdown_items[-1]["content"])
+        self.assertIn("## 判断状态", markdown_items[-1]["content"])
+        self.assertIn("初步判断，待日志或数据库验证", markdown_items[-1]["content"])
+        self.assertIn("## 证据缺口", markdown_items[-1]["content"])
+        self.assertNotIn("probable", markdown_items[-1]["content"])
+        self.assertNotIn("log_no_hits", markdown_items[-1]["content"])
+
+    async def test_markdown_failure_falls_back_to_plain_stream(self):
+        ws = FakeWebSocketService()
+        ws.markdown_should_fail = True
+        runtime = FakeDiagnosisRuntime()
+        processor = WeChatStreamProcessor(
+            ws,
+            role_service=FakeRoleService(),
+            diagnosis_runtime_factory=lambda: runtime,
+            formatter=WeChatOutputFormatter(max_chunk_chars=1000, send_progress=True),
+        )
+
+        await processor.handle_user_message(message())
+
+        self.assertFalse(any(item["kind"] == "markdown" for item in ws.sent))
         self.assertTrue(ws.sent[-1]["finish"])
-        self.assertIn("【诊断过程】", ws.sent[-1]["content"])
-        self.assertIn("线索抽取完成", ws.sent[-1]["content"])
-        self.assertIn("【诊断结论】", ws.sent[-1]["content"])
-        self.assertIn("【下一步建议】", ws.sent[-1]["content"])
-        self.assertNotIn("###", ws.sent[-1]["content"])
+        self.assertIn("【判断状态】", ws.sent[-1]["content"])
+        self.assertIn("日志未命中", ws.sent[-1]["content"])
 
     async def test_group_message_without_mention_is_ignored(self):
         ws = FakeWebSocketService()

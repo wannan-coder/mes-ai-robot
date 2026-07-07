@@ -61,7 +61,7 @@ class GraphRAGLocator:
 
     def _keywords(self, case: InvestigationCase) -> list[str]:
         values = []
-        for key in ("api_name", "api_names", "external_service", "service", "field", "api_path", "error_type", "keywords", "table"):
+        for key in ("api_name", "api_names", "external_service", "service", "field", "api_path", "error_type", "keywords", "table", "register_no", "order_id"):
             value = case.entities.get(key, "")
             if value:
                 values.extend([part.strip() for part in value.split(",") if part.strip()])

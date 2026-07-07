@@ -195,6 +195,9 @@ LOG_SEARCH_TRACE_FIELD=traceId
 - 默认不访问日志平台。
 - 默认不触发深度排查 skill。
 - Houyi 仅允许 SQL 模板和表/字段白名单。
+- Houyi 不再只是“日志之后的验证器”：用户自然语言中的患者姓名、手机号尾号、门诊流水号、订单号等线索可先进入受控锚点解析。
+- 锚点解析分为候选解析、业务数据观测和直接验证。候选解析、多候选、业务观测不会提升为已验证根因。
+- SQL 结果可以反哺日志和代码图谱查询，但 evidence loop 受 `SUPPORT_DIAGNOSIS_MAX_INVESTIGATION_ROUNDS` 限制，默认最多 2 轮。
 - 日志返回内容必须脱敏。
 - Graphify / Houyi / 日志 / 持久化不可用时返回 evidence gap，不让主流程崩溃。
 

@@ -60,6 +60,11 @@ class ExtractedClues(BaseModel):
     order_id: ClueValue | None = None
     visit_id: ClueValue | None = None
     work_order_id: ClueValue | None = None
+    patient_name: ClueValue | None = None
+    phone_suffix: ClueValue | None = None
+    register_no: ClueValue | None = None
+    organization_name: ClueValue | None = None
+    doctor_name: ClueValue | None = None
     service_candidates: list[ClueValue] = Field(default_factory=list)
     external_services: list[ClueValue] = Field(default_factory=list)
     problem_families: list[ClueValue] = Field(default_factory=list)

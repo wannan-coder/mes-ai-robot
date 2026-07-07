@@ -193,9 +193,16 @@ class WeChatStreamProcessor:
         if final_response is None:
             raise RuntimeError("诊断链路未返回最终结果")
 
-        segments = self.formatter.format_response(final_response)
-        prefix_blocks = [self._progress_block(progress_lines)] if progress_lines else None
-        await self._send_segments(message, segments, start_seq=seq, prefix_blocks=prefix_blocks)
+        if progress_lines:
+            await self.ws_service.send_stream_chunk(
+                req_id=message.req_id,
+                stream_id=stream_id,
+                content=self._progress_block([*progress_lines, "诊断完成，正在发送完整报告..."]),
+                seq=seq,
+                finish=True,
+            )
+
+        await self._send_markdown_report(message, final_response)
 
     async def _handle_supervisor_message(self, message: WSMessageCallback, role: str, session_id: str) -> None:
         from langchain_core.messages import HumanMessage
@@ -359,6 +366,29 @@ class WeChatStreamProcessor:
         lines = ["【诊断过程】"]
         lines.extend(f"{index}. {line}" for index, line in enumerate(progress_lines, start=1))
         return "\n".join(lines)
+
+    async def _send_markdown_report(self, message: WSMessageCallback, response: DiagnosisResponse) -> None:
+        markdown = self.formatter.format_markdown_response(response)
+        send_markdown = getattr(self.ws_service, "send_markdown_response", None)
+        if send_markdown is not None:
+            success = await send_markdown(message.req_id, markdown)
+            if success:
+                return
+
+        segments = self.formatter.format_response(response)
+        fallback_message = WSMessageCallback(
+            callback_type=message.callback_type,
+            bot_id=message.bot_id,
+            user_id=message.user_id,
+            req_id=message.req_id,
+            msg_id=message.msg_id,
+            chat_type=message.chat_type,
+            chat_id=message.chat_id,
+            content=message.content,
+            stream_id=f"{self._stream_id(message)}-fallback",
+            mentioned_list=message.mentioned_list,
+        )
+        await self._send_segments(fallback_message, segments)
 
     async def _send_error(self, message: WSMessageCallback, error: str) -> None:
         """发送错误消息"""

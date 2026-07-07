@@ -96,6 +96,32 @@ class EvidenceBundleTest(unittest.TestCase):
         self.assertEqual("probable", bundle.diagnosis_level)
         self.assertIn("log_context_found", bundle.evidence_grade_reasons)
 
+    def test_houyi_candidate_and_business_observation_do_not_verify(self):
+        case = InvestigationCase(
+            user_input="患者王小波今天上午提交订单失败",
+            evidence=[
+                Evidence(type="sql", source="Houyi", summary="candidates", content={"reason_code": "sql_success", "diagnostic_scope": "candidate_resolution", "root_cause_confirmed": False}),
+                Evidence(type="sql", source="Houyi", summary="order status", content={"reason_code": "sql_success", "diagnostic_scope": "business_observation", "root_cause_confirmed": False}),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("insufficient", bundle.diagnosis_level)
+        self.assertIn("sql_success", bundle.evidence_grade_reasons)
+
+    def test_direct_sql_validation_can_verify(self):
+        case = InvestigationCase(
+            user_input="orderId=123456 clinical_situation too long",
+            evidence=[
+                Evidence(type="sql", source="Houyi", summary="field exceeds limit", content={"reason_code": "sql_success", "diagnostic_scope": "direct_sql_validation", "root_cause_confirmed": True}),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("verified", bundle.diagnosis_level)
+
 
 if __name__ == "__main__":
     unittest.main()
