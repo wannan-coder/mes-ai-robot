@@ -42,8 +42,13 @@ class WeChatRoleService:
         if cached and not cached.is_expired():
             return cached
 
-        # 2. 调用企微API获取用户信息
-        user_info = await self.wechat_service.get_user_info(wechat_user_id)
+        # 2. 调用企微API获取用户信息；长连接机器人可以在无通讯录权限时继续诊断。
+        try:
+            user_info = await self.wechat_service.get_user_info(wechat_user_id)
+        except Exception:
+            role_info = self._fallback_role(wechat_user_id)
+            await self._save_to_cache(cache_key, role_info)
+            return role_info
 
         # 3. 映射部门到角色
         role = self._map_department_to_role(user_info.get("department", []))
@@ -63,6 +68,18 @@ class WeChatRoleService:
         await self._save_to_cache(cache_key, role_info)
 
         return role_info
+
+    def _fallback_role(self, wechat_user_id: str) -> UserRoleInfo:
+        now = datetime.now()
+        return UserRoleInfo(
+            user_id=f"wechat_{wechat_user_id}",
+            wechat_user_id=wechat_user_id,
+            role=UserRole.OTHER,
+            department_ids=[],
+            department_names=[],
+            cached_at=now,
+            expires_at=now + timedelta(hours=self.CACHE_TTL_HOURS),
+        )
 
     def _map_department_to_role(self, department_ids: list[int]) -> UserRole:
         """部门ID到角色映射"""

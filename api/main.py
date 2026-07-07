@@ -39,6 +39,7 @@ except ModuleNotFoundError:
     wechat_router = APIRouter()
 from api.support import router as support_router
 from services.wechat_websocket import WeChatWebSocketService
+from services.wechat_ws_config import wechat_ws_config_status
 
 load_dotenv()
 
@@ -171,12 +172,11 @@ async def _start_websocket_service() -> WeChatWebSocketService | None:
     """
     import os
 
-    bot_id = os.getenv("WECHAT_BOT_ID", "")
-    bot_secret = os.getenv("WECHAT_BOT_SECRET", "")
+    config_status = wechat_ws_config_status()
 
-    if not bot_id or not bot_secret:
+    if config_status["missing"]:
         print("[WARN] WebSocket配置不完整，未启动长连接服务")
-        print("[INFO] 请配置 WECHAT_BOT_ID 和 WECHAT_BOT_SECRET 环境变量")
+        print(f"[INFO] 请配置 {', '.join(config_status['missing'])} 环境变量")
         return None
 
     # 创建WebSocket服务
@@ -380,17 +380,22 @@ async def health_check():
 @app.get("/api/wechat/ws/status")
 async def get_wechat_ws_status():
     """获取WebSocket长连接状态"""
+    config_status = wechat_ws_config_status()
     if ws_service is None:
+        message = "WebSocket服务未启用，请设置 WECHAT_CONNECTION_MODE=websocket"
+        if config_status["mode"] == "websocket" and config_status["missing"]:
+            message = "WebSocket配置不完整，未启动长连接服务"
         return {
             "enabled": False,
-            "mode": os.getenv("WECHAT_CONNECTION_MODE", "http"),
-            "message": "WebSocket服务未启用，请设置 WECHAT_CONNECTION_MODE=websocket",
+            "message": message,
+            **config_status,
         }
 
     status = ws_service.get_status()
     return {
         "enabled": True,
         "mode": "websocket",
+        **config_status,
         "state": status.state.value,
         "connected_at": status.connected_at,
         "last_heartbeat_at": status.last_heartbeat_at,

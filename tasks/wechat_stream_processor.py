@@ -8,22 +8,22 @@ WebSocket长连接流式响应处理器
 from __future__ import annotations
 
 import asyncio
-import json
+import os
 import re
-from typing import Any
+from datetime import datetime
+from typing import Any, Callable
 
-from langchain_core.messages import HumanMessage
-
+from models.support_diagnosis_models import DiagnosisResponse, SupportDiagnosisOptions, SupportDiagnosisRequest
 from models.wechat_ws_models import (
     WSEventCallback,
     WSEventType,
     WSMessageCallback,
     WSApprovalCallback,
-    WSCallbackType,
 )
+from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
+from services.wechat_output_formatter import WeChatOutputFormatter
 from services.wechat_websocket import WeChatWebSocketService
 from services.wechat_role_service import WeChatRoleService
-from services.wechat_service import WeChatService
 from config.wechat_config import WeChatConfig
 
 
@@ -34,10 +34,18 @@ class WeChatStreamProcessor:
         self,
         ws_service: WeChatWebSocketService,
         config: WeChatConfig | None = None,
+        role_service: WeChatRoleService | None = None,
+        diagnosis_runtime_factory: Callable[[], DiagnosisRuntimeGraph] | None = None,
+        formatter: WeChatOutputFormatter | None = None,
+        agent_entry: str | None = None,
     ):
         self.ws_service = ws_service
         self.config = config or WeChatConfig()
-        self.role_service = WeChatRoleService(config)
+        self.role_service = role_service or WeChatRoleService(config)
+        self.diagnosis_runtime_factory = diagnosis_runtime_factory or DiagnosisRuntimeGraph
+        self.formatter = formatter or WeChatOutputFormatter.from_env()
+        self.agent_entry = (agent_entry or os.getenv("WECHAT_AGENT_ENTRY", "support_diagnosis")).strip().lower()
+        self.group_mention_only = os.getenv("WECHAT_GROUP_MENTION_ONLY", "true").lower() in {"1", "true", "yes", "on"}
 
         # 欢迎语模板
         self.welcome_messages = {
@@ -65,7 +73,7 @@ class WeChatStreamProcessor:
             welcome_msg = self.welcome_messages.get(role, self.welcome_messages["other"])
 
             # 发送欢迎语
-            await self.ws_service.send_welcome_message(user_id, welcome_msg)
+            await self.ws_service.send_welcome_message(event.req_id, welcome_msg)
             print(f"[INFO] 用户 {user_id} 进入会话，已发送欢迎语")
 
         elif event.event_type == WSEventType.EXIT:
@@ -86,59 +94,24 @@ class WeChatStreamProcessor:
         print(f"[INFO] 收到用户消息: user_id={user_id}, content={content}")
 
         try:
-            # 1. 获取用户角色
-            role_info = await self.role_service.get_user_role(user_id)
-
-            # 2. 构建会话ID（按日期分组）
-            from datetime import datetime
-            session_id = f"wx_ws_{user_id}_{datetime.now().strftime('%Y%m%d')}"
-
-            # 3. 调用Agent编排（延迟导入避免循环依赖）
-            from agents.supervisor import graph, short_term_memory
-
-            if graph is None:
-                await self._send_error(user_id, "系统初始化中，请稍后重试")
+            if not self._should_process_message(message):
+                print(f"[INFO] 群聊消息未@机器人，忽略: user_id={user_id}, chat_id={message.chat_id}")
                 return
 
-            # 4. 保存用户消息到短期记忆
-            if short_term_memory:
-                await short_term_memory.add_message(session_id, "user", content)
+            role_info = await self.role_service.get_user_role(user_id)
 
-            # 5. 构建AgentState
-            initial_state: dict[str, Any] = {
-                "messages": [HumanMessage(content=content)],
-                "user_id": f"wechat_{user_id}",
-                "session_id": session_id,
-                "intent": "",
-                "sub_results": {},
-                "compliance_passed": True,
-                "final_response": "",
-                "current_agent": "",
-                "retry_count": 0,
-                "source": "wechat_ws",
-                "chat_type": message.chat_type,
-                "user_role": role_info.role.value,
-                "wechat_chat_id": message.chat_id,
-            }
+            session_id = f"wx_ws_{user_id}_{datetime.now().strftime('%Y%m%d')}"
 
-            # 6. 执行Agent编排
-            config = {"configurable": {"thread_id": session_id}}
-            result = await graph.ainvoke(initial_state, config=config)
-
-            final_response = result.get("final_response", "系统处理异常，请稍后重试")
-
-            # 7. 保存响应到短期记忆
-            if short_term_memory:
-                await short_term_memory.add_message(session_id, "assistant", final_response)
-
-            # 8. 流式推送响应
-            await self._send_stream_response(user_id, final_response)
+            if self.agent_entry == "supervisor":
+                await self._handle_supervisor_message(message, role_info.role.value, session_id)
+            else:
+                await self._handle_support_diagnosis_message(message)
 
             print(f"[INFO] 消息处理完成: user_id={user_id}")
 
         except Exception as e:
             error_msg = f"抱歉，系统处理异常: {str(e)}"
-            await self._send_error(user_id, error_msg)
+            await self._send_error(message, error_msg)
             print(f"[ERROR] 处理用户消息失败: {e}")
 
     async def handle_approval(self, approval: WSApprovalCallback) -> None:
@@ -163,22 +136,121 @@ class WeChatStreamProcessor:
                 # 根据action执行对应操作（如修改订单、创建退款等）
                 # 这里需要根据实际业务实现
                 await self.ws_service.send_complete_response(
-                    user_id=user_id,
+                    req_id=approval.req_id,
+                    stream_id=approval.msg_id or approval.req_id,
                     content=f"审批已通过，正在执行操作: {action}",
                 )
             else:
                 await self.ws_service.send_complete_response(
-                    user_id=user_id,
+                    req_id=approval.req_id,
+                    stream_id=approval.msg_id or approval.req_id,
                     content=f"审批已通过",
                 )
 
         elif status == 2:  # 拒绝
             await self.ws_service.send_complete_response(
-                user_id=user_id,
+                req_id=approval.req_id,
+                stream_id=approval.msg_id or approval.req_id,
                 content=f"审批已拒绝，原因: {reason or '未提供'}",
             )
 
-    async def _send_stream_response(self, user_id: str, content: str) -> None:
+    async def _handle_support_diagnosis_message(self, message: WSMessageCallback) -> None:
+        request = SupportDiagnosisRequest(
+            message=message.content,
+            source="wechat_ws",
+            attachments=[],
+            options=SupportDiagnosisOptions(
+                allow_sql=self._env_bool("WECHAT_SUPPORT_ALLOW_SQL", True),
+                allow_log_search=self._env_bool("WECHAT_SUPPORT_ALLOW_LOG_SEARCH", True),
+                allow_deep_investigation=self._env_bool("WECHAT_SUPPORT_ALLOW_DEEP_INVESTIGATION", False),
+            ),
+        )
+
+        runtime = self.diagnosis_runtime_factory()
+        final_response: DiagnosisResponse | None = None
+        seq = 1
+        progress_count = 0
+        async for event in runtime.run_stream(request):
+            if event.event == "final":
+                final_response = DiagnosisResponse.model_validate(event.data)
+                continue
+            progress = self.formatter.format_progress(event)
+            if progress and progress_count < 4:
+                success = await self.ws_service.send_stream_chunk(
+                    req_id=message.req_id,
+                    stream_id=self._stream_id(message),
+                    content=progress,
+                    seq=seq,
+                    finish=False,
+                )
+                if success:
+                    seq += 1
+                    progress_count += 1
+
+        if final_response is None:
+            raise RuntimeError("诊断链路未返回最终结果")
+
+        segments = self.formatter.format_response(final_response)
+        await self._send_segments(message, segments, start_seq=seq)
+
+    async def _handle_supervisor_message(self, message: WSMessageCallback, role: str, session_id: str) -> None:
+        from langchain_core.messages import HumanMessage
+        from api import main as main_app
+
+        graph = getattr(main_app, "graph", None)
+        short_term_memory = getattr(main_app, "short_term_memory", None)
+        if graph is None:
+            await self._send_error(message, "系统初始化中，请稍后重试")
+            return
+
+        if short_term_memory:
+            await short_term_memory.add_message(session_id, "user", message.content)
+
+        initial_state: dict[str, Any] = {
+            "messages": [HumanMessage(content=message.content)],
+            "user_id": f"wechat_{message.user_id}",
+            "session_id": session_id,
+            "intent": "",
+            "sub_results": {},
+            "compliance_passed": True,
+            "final_response": "",
+            "current_agent": "",
+            "retry_count": 0,
+            "source": "wechat_ws",
+            "chat_type": message.chat_type,
+            "user_role": role,
+            "wechat_chat_id": message.chat_id,
+        }
+        result = await graph.ainvoke(initial_state, config={"configurable": {"thread_id": session_id}})
+        final_response = result.get("final_response", "系统处理异常，请稍后重试")
+        if short_term_memory:
+            await short_term_memory.add_message(session_id, "assistant", final_response)
+        await self._send_stream_response(message, final_response)
+
+    def _should_process_message(self, message: WSMessageCallback) -> bool:
+        if message.chat_type != "group" or not self.group_mention_only:
+            return True
+        mentions = {value for value in message.mentioned_list if value}
+        if not mentions:
+            return False
+        bot_candidates = {
+            value for value in (
+                self.config.BOT_USER_ID,
+                os.getenv("WECHAT_BOT_USER_ID", ""),
+                os.getenv("WECHAT_BOT_ID", ""),
+            ) if value
+        }
+        if not bot_candidates:
+            return True
+        return bool(mentions & bot_candidates)
+
+    def _env_bool(self, name: str, default: bool) -> bool:
+        value = os.getenv(name)
+        if value is None:
+            return default
+        return value.lower() in {"1", "true", "yes", "on"}
+
+    async def _send_stream_response(self, message: WSMessageCallback, content: str) -> None:
         """
         流式推送响应
 
@@ -186,13 +258,21 @@ class WeChatStreamProcessor:
         """
         # 简单分段策略：按句子分割
         segments = self._split_content(content)
+        await self._send_segments(message, segments)
 
-        seq = 1
+    async def _send_segments(self, message: WSMessageCallback, segments: list[str], start_seq: int = 1) -> None:
+        """Send semantic chunks to WeCom with sequential seq and final marker."""
+        if not segments:
+            segments = ["诊断完成，但暂无可展示内容。"]
+
+        seq = start_seq
+        stream_id = self._stream_id(message)
         for i, segment in enumerate(segments):
             is_last = i == len(segments) - 1
 
             success = await self.ws_service.send_stream_chunk(
-                user_id=user_id,
+                req_id=message.req_id,
+                stream_id=stream_id,
                 content=segment,
                 seq=seq,
                 finish=is_last,
@@ -201,7 +281,7 @@ class WeChatStreamProcessor:
             if not success:
                 print(f"[ERROR] 流式推送失败: seq={seq}")
                 # 推送失败，尝试一次性发送完整内容
-                await self.ws_service.send_complete_response(user_id, content)
+                await self.ws_service.send_complete_response(message.req_id, stream_id, "\n\n".join(segments))
                 return
 
             seq += 1
@@ -253,9 +333,12 @@ class WeChatStreamProcessor:
 
         return merged if merged else [content]
 
-    async def _send_error(self, user_id: str, error: str) -> None:
+    def _stream_id(self, message: WSMessageCallback) -> str:
+        return message.stream_id or message.msg_id or message.req_id
+
+    async def _send_error(self, message: WSMessageCallback, error: str) -> None:
         """发送错误消息"""
-        await self.ws_service.send_complete_response(user_id, error)
+        await self.ws_service.send_complete_response(message.req_id, self._stream_id(message), error)
 
 
 # ============================================================

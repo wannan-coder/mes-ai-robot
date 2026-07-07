@@ -51,6 +51,8 @@ class WSBaseCallback(BaseModel):
     callback_type: WSCallbackType
     bot_id: str
     user_id: str
+    req_id: str = ""
+    msg_id: str = ""
     chat_type: str = "single"  # single | group
     chat_id: str | None = None
 
@@ -65,8 +67,8 @@ class WSEventCallback(WSBaseCallback):
 class WSMessageCallback(WSBaseCallback):
     """用户发送的消息"""
     callback_type: WSCallbackType = WSCallbackType.MESSAGE
-    msg_id: str
     content: str
+    stream_id: str = ""
     mentioned_list: list[str] = Field(default_factory=list)  # @的用户列表
 
 
@@ -86,10 +88,11 @@ class WSApprovalCallback(WSBaseCallback):
 
 class WSSendMessage(BaseModel):
     """流式推送消息"""
-    msg_type: WSMessageType = WSMessageType.STREAM
-    user_id: str
+    cmd: str = "aibot_respond_msg"
+    req_id: str = ""
     content: str
-    seq: int = 1           # 消息序号，从1开始递增
+    stream_id: str = ""
+    seq: int = 1           # 本地日志序号，从1开始递增
     finish: bool = False  # 是否为最后一条消息
 
 
@@ -119,7 +122,7 @@ class WSConnectionConfig(BaseModel):
     """WebSocket 连接配置"""
     bot_id: str
     bot_secret: str
-    ws_url: str = "wss://qyapi.weixin.qq.com/aibot/subscribe"
+    ws_url: str = "wss://openws.work.weixin.qq.com"
     heartbeat_interval: int = 30     # 心跳间隔（秒）
     reconnect_delay: int = 5         # 断线重连延迟（秒）
     max_reconnect_attempts: int = 10  # 最大重连次数

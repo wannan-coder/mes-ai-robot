@@ -12,10 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-import hashlib
+import uuid
 from typing import Any, Callable, Awaitable
 
-import httpx
 from websockets.client import WebSocketClientProtocol, connect
 
 from models.wechat_ws_models import (
@@ -131,10 +130,10 @@ class WeChatWebSocketService:
                 break
             except Exception as e:
                 self._status.error_count += 1
-                self._status.error_message = str(e)
+                self._status.error_message = self._format_exception(e)
                 self._status.reconnect_count += 1
 
-                print(f"[ERROR] WebSocket连接失败 (尝试 {self._status.reconnect_count}/{self.ws_config.max_reconnect_attempts}): {e}")
+                print(f"[ERROR] WebSocket连接失败 (尝试 {self._status.reconnect_count}/{self.ws_config.max_reconnect_attempts}): {self._status.error_message}")
 
                 if self._running and self._status.reconnect_count < self.ws_config.max_reconnect_attempts:
                     self._status.state = WSConnectionState.RECONNECTING
@@ -147,65 +146,91 @@ class WeChatWebSocketService:
 
     async def _connect(self) -> None:
         """建立WebSocket连接"""
-        # 生成认证参数
-        timestamp = str(int(time.time()))
-        nonce = hashlib.md5(timestamp.encode()).hexdigest()[:16]
-        sign_str = f"{self.ws_config.bot_id}{timestamp}{nonce}{self.ws_config.bot_secret}"
-        signature = hashlib.sha256(sign_str.encode()).hexdigest()
-
-        # 构建连接URL
-        ws_url = (
-            f"{self.ws_config.ws_url}"
-            f"?bot_id={self.ws_config.bot_id}"
-            f"&timestamp={timestamp}"
-            f"&nonce={nonce}"
-            f"&signature={signature}"
-        )
-
         print(f"[INFO] 正在连接WebSocket: {self.ws_config.ws_url}")
-        print(f"[DEBUG] 认证参数: bot_id={self.ws_config.bot_id[:20]}..., timestamp={timestamp}, nonce={nonce}")
-        self._log_message("system", {"action": "connecting", "url": self.ws_config.ws_url, "bot_id": self.ws_config.bot_id})
+        self._log_message("system", {"action": "connecting", "url": self.ws_config.ws_url, "bot_id": self._preview(self.ws_config.bot_id)})
 
         self._status.state = WSConnectionState.AUTHENTICATING
 
         try:
-            # 增加连接超时
-            async with asyncio.timeout(30):
-                async for ws in connect(ws_url, ping_interval=None):
-                    self._ws = ws
-                    self._status.state = WSConnectionState.CONNECTED
-                    self._status.connected_at = time.time()
-                    print("[INFO] WebSocket连接成功")
-                    self._log_message("system", {"action": "connected", "connected_at": self._status.connected_at})
+            ws = await asyncio.wait_for(
+                connect(self.ws_config.ws_url, ping_interval=None, open_timeout=30),
+                timeout=30,
+            )
+            self._ws = ws
 
-                    # 启动心跳任务
-                    self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+            await self._subscribe()
 
-                    # 启动接收任务
-                    self._receive_task = asyncio.create_task(self._receive_loop())
+            self._status.state = WSConnectionState.CONNECTED
+            self._status.connected_at = time.time()
+            self._status.error_message = None
+            print("[INFO] WebSocket连接成功")
+            self._log_message("system", {"action": "connected", "connected_at": self._status.connected_at})
 
-                    # 等待连接关闭
-                    try:
-                        await ws.wait_closed()
-                    except Exception as e:
-                        print(f"[WARN] WebSocket连接异常关闭: {e}")
-                        self._log_message("error", {"action": "connection_closed", "error": str(e)})
+            # 启动心跳任务
+            self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
 
-                    # 连接断开，尝试重连
-                    if self._running:
-                        print("[INFO] WebSocket连接断开，准备重连...")
-                        self._status.state = WSConnectionState.RECONNECTING
-                        await asyncio.sleep(self.ws_config.reconnect_delay)
-                        await self._connect_with_retry()
-                    break
+            # 启动接收任务
+            self._receive_task = asyncio.create_task(self._receive_loop())
+
+            # 等待连接关闭；不要把正常长连接生命周期放进建连超时里。
+            try:
+                await ws.wait_closed()
+            except Exception as e:
+                error = self._format_exception(e)
+                print(f"[WARN] WebSocket连接异常关闭: {error}")
+                self._log_message("error", {"action": "connection_closed", "error": error})
+
+            # 连接断开，尝试重连
+            if self._running:
+                print("[INFO] WebSocket连接断开，准备重连...")
+                self._status.state = WSConnectionState.RECONNECTING
+                await asyncio.sleep(self.ws_config.reconnect_delay)
+                await self._connect_with_retry()
         except asyncio.TimeoutError:
             print("[ERROR] WebSocket连接超时（30秒）")
             self._log_message("error", {"action": "connect_timeout"})
             raise
         except Exception as e:
-            print(f"[ERROR] WebSocket连接异常: {e}")
-            self._log_message("error", {"action": "connect_error", "error": str(e)})
+            error = self._format_exception(e)
+            print(f"[ERROR] WebSocket连接异常: {error}")
+            self._log_message("error", {"action": "connect_error", "error": error})
             raise
+
+    async def _subscribe(self) -> None:
+        """按企业微信官方协议发送 aibot_subscribe 订阅请求。"""
+        if not self._ws:
+            raise RuntimeError("WebSocket尚未建立，无法订阅")
+
+        req_id = self._make_req_id()
+        payload = {
+            "cmd": "aibot_subscribe",
+            "headers": {"req_id": req_id},
+            "body": {
+                "bot_id": self.ws_config.bot_id,
+                "secret": self.ws_config.bot_secret,
+            },
+        }
+
+        await self._ws.send(json.dumps(payload, ensure_ascii=False))
+        self._log_message(
+            "send",
+            {
+                "cmd": "aibot_subscribe",
+                "req_id": req_id,
+                "bot_id": self._preview(self.ws_config.bot_id),
+            },
+        )
+
+        raw_response = await asyncio.wait_for(self._ws.recv(), timeout=15)
+        response = json.loads(raw_response)
+        self._log_message("receive", response)
+
+        errcode = int(response.get("errcode", -1))
+        if errcode != 0:
+            errmsg = response.get("errmsg", "unknown error")
+            raise RuntimeError(f"aibot_subscribe failed: errcode={errcode}, errmsg={errmsg}")
+
+        print("[INFO] WebSocket订阅成功")
 
     async def _heartbeat_loop(self) -> None:
         """心跳保活循环"""
@@ -213,11 +238,16 @@ class WeChatWebSocketService:
             try:
                 await asyncio.sleep(self.ws_config.heartbeat_interval)
 
-                if self._ws and self._ws.open:
+                if self._ws_is_open():
                     # 发送心跳
-                    heartbeat = json.dumps({"type": "heartbeat", "timestamp": int(time.time())})
-                    await self._ws.send(heartbeat)
+                    req_id = self._make_req_id()
+                    heartbeat = {
+                        "cmd": "ping",
+                        "headers": {"req_id": req_id},
+                    }
+                    await self._ws.send(json.dumps(heartbeat, ensure_ascii=False))
                     self._status.last_heartbeat_at = time.time()
+                    self._log_message("send", {"cmd": "ping", "req_id": req_id})
                     print("[DEBUG] 心跳发送成功")
 
             except asyncio.CancelledError:
@@ -256,17 +286,48 @@ class WeChatWebSocketService:
         """处理接收到的消息"""
         try:
             data = json.loads(raw_message)
+            cmd = data.get("cmd", "")
             callback_type = data.get("callback_type", "")
 
             # 记录消息日志
             self._log_message("receive", data)
 
-            # 心跳响应
-            if data.get("type") == "heartbeat_ack":
-                print("[DEBUG] 收到心跳响应")
+            if self._is_ack_message(data):
+                print(f"[DEBUG] 收到企业微信响应: errcode={data.get('errcode')}, errmsg={data.get('errmsg')}")
                 return
 
-            # 根据回调类型分发
+            if cmd == "pong":
+                print("[DEBUG] 收到心跳响应 pong")
+                return
+
+            # 企业微信官方长连接协议使用 cmd + headers + body。
+            if cmd == WSCallbackType.MESSAGE.value:
+                callback = self._build_official_message_callback(data)
+                print(f"[INFO] 收到用户消息: user={callback.user_id}, content={callback.content[:50]}...")
+                if self._on_user_message:
+                    await self._on_user_message(callback)
+                return
+
+            if cmd == WSCallbackType.EVENT.value:
+                callback = self._build_official_event_callback(data)
+                if callback is None:
+                    print(f"[INFO] 收到暂未处理的事件回调: {data.get('body', {}).get('event', {})}")
+                    if self._on_message:
+                        await self._on_message(data)
+                    return
+                print(f"[INFO] 收到事件回调: {callback.event_type.value}, user={callback.user_id}")
+                if self._on_event:
+                    await self._on_event(callback)
+                return
+
+            if cmd == WSCallbackType.APPROVAL.value:
+                callback = WSApprovalCallback.model_validate(data)
+                print(f"[INFO] 收到审批回调: approval_id={callback.approval_id}, status={callback.approval_status}")
+                if self._on_approval:
+                    await self._on_approval(callback)
+                return
+
+            # 兼容旧的内部测试/模拟消息结构。
             if callback_type == WSCallbackType.EVENT.value:
                 callback = WSEventCallback.model_validate(data)
                 print(f"[INFO] 收到事件回调: {callback.event_type.value}, user={callback.user_id}")
@@ -286,7 +347,7 @@ class WeChatWebSocketService:
                     await self._on_approval(callback)
 
             else:
-                print(f"[INFO] 收到其他消息: type={callback_type}")
+                print(f"[INFO] 收到其他消息: cmd={cmd}, type={callback_type}")
                 # 自定义回调
                 if self._on_message:
                     await self._on_message(data)
@@ -298,13 +359,67 @@ class WeChatWebSocketService:
             print(f"[ERROR] 消息处理异常: {e}")
             self._log_message("error", {"error": str(e)})
 
+    def _build_official_message_callback(self, data: dict[str, Any]) -> WSMessageCallback:
+        headers = data.get("headers") or {}
+        body = data.get("body") or {}
+        from_info = body.get("from") or {}
+        text = body.get("text") or {}
+        msg_id = body.get("msgid") or ""
+        req_id = headers.get("req_id") or ""
+        chat_type = body.get("chattype") or "single"
+
+        mentioned_list = body.get("mentioned_list") or body.get("mentions") or []
+        if chat_type == "group" and not mentioned_list:
+            # 官方长连接只在群聊 @ 机器人时推送消息回调，这里补上机器人标识，
+            # 让处理器的默认 @ 保护继续生效。
+            mentioned_list = [self.ws_config.bot_id]
+
+        return WSMessageCallback(
+            callback_type=WSCallbackType.MESSAGE,
+            bot_id=body.get("aibotid") or self.ws_config.bot_id,
+            user_id=from_info.get("userid") or "",
+            req_id=req_id,
+            msg_id=msg_id,
+            stream_id=msg_id or req_id or self._make_req_id(),
+            chat_type=chat_type,
+            chat_id=body.get("chatid"),
+            content=text.get("content") or "",
+            mentioned_list=mentioned_list,
+        )
+
+    def _build_official_event_callback(self, data: dict[str, Any]) -> WSEventCallback | None:
+        headers = data.get("headers") or {}
+        body = data.get("body") or {}
+        from_info = body.get("from") or {}
+        event = body.get("event") or {}
+        event_type_raw = event.get("eventtype") or ""
+
+        if event_type_raw == "enter_chat":
+            event_type = WSEventType.ENTER
+        elif event_type_raw == "exit_chat":
+            event_type = WSEventType.EXIT
+        else:
+            return None
+
+        return WSEventCallback(
+            callback_type=WSCallbackType.EVENT,
+            bot_id=body.get("aibotid") or self.ws_config.bot_id,
+            user_id=from_info.get("userid") or "",
+            req_id=headers.get("req_id") or "",
+            msg_id=body.get("msgid") or "",
+            chat_type=body.get("chattype") or "single",
+            chat_id=body.get("chatid"),
+            event_type=event_type,
+        )
+
     # ============================================================
     # 发送消息方法
     # ============================================================
 
     async def send_stream_chunk(
         self,
-        user_id: str,
+        req_id: str,
+        stream_id: str,
         content: str,
         seq: int,
         finish: bool = False,
@@ -313,7 +428,8 @@ class WeChatWebSocketService:
         发送流式消息片段
 
         Args:
-            user_id: 用户ID
+            req_id: 透传企业微信消息回调中的 req_id
+            stream_id: 同一条流式消息的关联ID
             content: 消息内容
             seq: 序号（从1开始递增）
             finish: 是否为最后一条
@@ -321,21 +437,32 @@ class WeChatWebSocketService:
         Returns:
             是否发送成功
         """
-        if not self._ws or not self._ws.open:
+        if not self._ws_is_open():
             print("[ERROR] WebSocket未连接")
             return False
 
         msg = WSSendMessage(
-            user_id=user_id,
+            req_id=req_id,
+            stream_id=stream_id,
             content=content,
             seq=seq,
             finish=finish,
         )
 
         try:
-            msg_json = msg.model_dump_json()
+            msg_json = self._build_stream_payload(msg)
             await self._ws.send(msg_json)
-            self._log_message("send", {"type": "stream", "user_id": user_id, "seq": seq, "finish": finish, "content": content[:100]})
+            self._log_message(
+                "send",
+                {
+                    "cmd": msg.cmd,
+                    "req_id": req_id,
+                    "stream_id": stream_id,
+                    "seq": seq,
+                    "finish": finish,
+                    "content": content[:100],
+                },
+            )
             print(f"[DEBUG] 流式消息已发送: seq={seq}, finish={finish}")
             return True
         except Exception as e:
@@ -343,27 +470,59 @@ class WeChatWebSocketService:
             self._log_message("error", {"action": "send_stream", "error": str(e)})
             return False
 
-    async def send_welcome_message(self, user_id: str, content: str) -> bool:
+    async def send_welcome_message(self, req_id: str, content: str) -> bool:
         """发送欢迎消息（用户进入会话时）"""
+        if not self._ws_is_open():
+            print("[ERROR] WebSocket未连接")
+            return False
+
+        payload = {
+            "cmd": "aibot_respond_welcome_msg",
+            "headers": {"req_id": req_id},
+            "body": {
+                "msgtype": "text",
+                "text": {"content": content},
+            },
+        }
+        try:
+            await self._ws.send(json.dumps(payload, ensure_ascii=False))
+            self._log_message("send", {"cmd": "aibot_respond_welcome_msg", "req_id": req_id, "content": content[:100]})
+            return True
+        except Exception as e:
+            print(f"[ERROR] 发送欢迎语失败: {e}")
+            self._log_message("error", {"action": "send_welcome", "error": str(e)})
+            return False
+
+    async def send_complete_response(
+        self,
+        req_id: str,
+        stream_id: str,
+        content: str,
+    ) -> bool:
+        """发送完整响应（单条消息）"""
         return await self.send_stream_chunk(
-            user_id=user_id,
+            req_id=req_id,
+            stream_id=stream_id,
             content=content,
             seq=1,
             finish=True,
         )
 
-    async def send_complete_response(
-        self,
-        user_id: str,
-        content: str,
-    ) -> bool:
-        """发送完整响应（单条消息）"""
-        return await self.send_stream_chunk(
-            user_id=user_id,
-            content=content,
-            seq=1,
-            finish=True,
-        )
+    def _build_stream_payload(self, msg: WSSendMessage) -> str:
+        payload = {
+            "cmd": msg.cmd,
+            "headers": {"req_id": msg.req_id},
+            "body": {
+                "msgtype": "stream",
+                "stream": {
+                    "id": msg.stream_id,
+                    "finish": msg.finish,
+                    "content": msg.content,
+                    "feedback": {"id": msg.stream_id},
+                },
+            },
+        }
+        return json.dumps(payload, ensure_ascii=False)
 
     # ============================================================
     # 状态查询
@@ -397,6 +556,26 @@ class WeChatWebSocketService:
         # 保持日志大小
         if len(self._message_log) > self._max_log_size:
             self._message_log = self._message_log[-self._max_log_size:]
+
+    def _preview(self, value: str) -> str:
+        return f"{value[:8]}..." if value else ""
+
+    def _make_req_id(self) -> str:
+        return uuid.uuid4().hex
+
+    def _ws_is_open(self) -> bool:
+        return bool(self._ws and getattr(self._ws, "open", False))
+
+    def _is_ack_message(self, data: dict[str, Any]) -> bool:
+        return "errcode" in data and "body" not in data and data.get("cmd") != WSCallbackType.MESSAGE.value
+
+    def _format_exception(self, exc: Exception) -> str:
+        response = getattr(exc, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if status_code:
+            return f"{type(exc).__name__}: HTTP {status_code}"
+        text = str(exc)
+        return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
     async def send_card_message(self, user_id: str, card_type: str, card_data: dict[str, Any]) -> bool:
         """发送卡片消息"""
