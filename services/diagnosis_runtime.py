@@ -5,6 +5,7 @@ from services.case_builder import CaseBuilder
 from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
 from services.historical_case_service import HistoricalCaseRetriever
+from services.query_expander import StructuredQueryExpander
 from tools.graphrag_locator import GraphRAGLocator
 from tools.houyi_query_templates import HouyiSQLVerifier, resolve_houyi_field
 from tools.log_search import LogSearchNode
@@ -19,6 +20,7 @@ class DiagnosisRuntime:
         log_search_node: LogSearchNode | None = None,
         houyi_verifier: HouyiSQLVerifier | None = None,
         synthesizer: DiagnosisSynthesizer | None = None,
+        query_expander: StructuredQueryExpander | None = None,
     ) -> None:
         self.case_builder = case_builder or CaseBuilder()
         self.historical_retriever = historical_retriever
@@ -26,6 +28,7 @@ class DiagnosisRuntime:
         self.log_search_node = log_search_node
         self.houyi_verifier = houyi_verifier
         self.synthesizer = synthesizer or DiagnosisSynthesizer()
+        self.query_expander = query_expander
 
     async def run(self, request: SupportDiagnosisRequest) -> DiagnosisResponse:
         runtime_graph = DiagnosisRuntimeGraph(
@@ -35,10 +38,13 @@ class DiagnosisRuntime:
             log_search_node=self.log_search_node,
             houyi_verifier=self.houyi_verifier,
             synthesizer=self.synthesizer,
+            query_expander=self.query_expander,
         )
         return await runtime_graph.run(request)
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str, dict] | tuple[None, dict]:
+        if case.entities.get("problem_family") == "external_api_timeout" and not any(case.entities.get(key) for key in ("patient_id", "order_id", "visit_id")):
+            return None, {"reason_code": "sql_not_primary_path", "problem_family": "external_api_timeout"}
         if case.entities.get("field") and case.entities.get("visit_id"):
             resolved = resolve_houyi_field(case.entities["field"])
             if not resolved:

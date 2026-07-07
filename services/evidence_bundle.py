@@ -82,6 +82,8 @@ class EvidenceBundleBuilder:
     def _is_success_evidence(self, item: Evidence) -> bool:
         reason_code = str(item.content.get("reason_code") or "")
         if item.type == "log":
+            if item.content.get("root_cause_confirmed") is False:
+                return False
             return reason_code in {"", "log_success"}
         if item.type == "sql":
             if item.content.get("root_cause_confirmed") is False:
@@ -135,6 +137,10 @@ class EvidenceBundleBuilder:
             entities["api_names"] = [item.value for item in clues.api_names]
         if clues.service_candidates:
             entities["service_candidates"] = [item.value for item in clues.service_candidates]
+        if clues.external_services:
+            entities["external_services"] = [item.value for item in clues.external_services]
+        if clues.problem_families:
+            entities["problem_families"] = [item.value for item in clues.problem_families]
         return entities
 
     def _normalized_clues(self, case: InvestigationCase) -> dict[str, Any]:
@@ -144,6 +150,8 @@ class EvidenceBundleBuilder:
         return {
             "time_window": clues.time_window.model_dump(),
             "service_candidates": [item.model_dump() for item in clues.service_candidates],
+            "external_services": [item.model_dump() for item in clues.external_services],
+            "problem_families": [item.model_dump() for item in clues.problem_families],
             "api_names": [item.model_dump() for item in clues.api_names],
             "api_paths": [item.model_dump() for item in clues.api_paths],
             "fields": [item.model_dump() for item in clues.fields],

@@ -8,6 +8,7 @@ from models.support_diagnosis_models import DiagnosisResponse, Evidence, Investi
 from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_store import DiagnosisStore
 from services.knowledge_store import KnowledgeStore
+from services.query_expander import StructuredQueryExpander
 
 
 class FakeHistoricalRetriever:
@@ -64,6 +65,12 @@ class AuthFailedHouyiVerifier:
         )
 
 
+class FakeQueryExpander:
+    async def expand_case(self, case):
+        case.entities["external_service"] = "顺丰"
+        return case
+
+
 class BrokenStore(DiagnosisStore):
     def __init__(self):
         pass
@@ -87,6 +94,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             houyi_verifier=kwargs.get("houyi_verifier", SpyHouyiVerifier()),
             diagnosis_store=kwargs.get("diagnosis_store"),
             knowledge_store=kwargs.get("knowledge_store"),
+            query_expander=kwargs.get("query_expander", StructuredQueryExpander(enabled=False)),
             auto_ingest=False,
         )
 
@@ -145,6 +153,15 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         runtime = self._runtime()
 
         self.assertIn(runtime.backend, {"langgraph", "sequential"})
+
+    async def test_case_build_applies_query_expander(self):
+        runtime = self._runtime(query_expander=FakeQueryExpander())
+
+        result = await runtime._case_build({
+            "request": SupportDiagnosisRequest(message="最近半小时 ares-api generateRegisterNo timeout"),
+        })
+
+        self.assertEqual("顺丰", result["case"].entities["external_service"])
 
     async def test_similar_case_memory_becomes_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -269,6 +286,24 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             for item in response.evidence
         ))
 
+    async def test_external_api_timeout_marks_houyi_as_not_primary_path(self):
+        houyi = SpyHouyiVerifier()
+        runtime = self._runtime(log_search_node=NoHitLogNode(), houyi_verifier=houyi)
+
+        response = await runtime.run(SupportDiagnosisRequest(
+            message="最近半小时 ares-api generateRegisterNo 调顺丰接口超时",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        self.assertFalse(houyi.called)
+        self.assertTrue(any(
+            item.source == "Houyi" and item.content.get("reason_code") == "sql_not_primary_path"
+            for item in response.evidence
+        ))
+        actions = " ".join(response.next_actions)
+        self.assertIn("traceId/requestId", actions)
+        self.assertNotIn("patientId、orderId 或 visitId", actions)
+
     async def test_stream_contains_started_steps_and_final(self):
         runtime = self._runtime(log_search_node=NoHitLogNode())
 
@@ -333,6 +368,7 @@ class SupportDiagnosisPersistenceTest(unittest.IsolatedAsyncioTestCase):
                 houyi_verifier=SpyHouyiVerifier(),
                 diagnosis_store=store,
                 knowledge_store=KnowledgeStore(db_path),
+                query_expander=StructuredQueryExpander(enabled=False),
                 auto_ingest=False,
             )
 

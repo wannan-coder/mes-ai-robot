@@ -61,6 +61,8 @@ class ExtractedClues(BaseModel):
     visit_id: ClueValue | None = None
     work_order_id: ClueValue | None = None
     service_candidates: list[ClueValue] = Field(default_factory=list)
+    external_services: list[ClueValue] = Field(default_factory=list)
+    problem_families: list[ClueValue] = Field(default_factory=list)
     api_names: list[ClueValue] = Field(default_factory=list)
     error_keywords: list[ClueValue] = Field(default_factory=list)
     fields: list[ClueValue] = Field(default_factory=list)
@@ -76,6 +78,10 @@ class LogSearchPlan(BaseModel):
         "keyword_time",
         "service_keyword",
         "service_api_keyword",
+        "service_variant_keyword",
+        "api_keyword",
+        "external_service_keyword",
+        "expanded_keyword_time",
         "business_keyword",
         "profile_probe",
     ]

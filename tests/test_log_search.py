@@ -103,6 +103,42 @@ class LogSearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("ares-api", adapter.queries[0].service)
         self.assertIn("generateRegisterNo", adapter.queries[0].keywords)
 
+    async def test_external_api_timeout_runs_fallback_attempts(self):
+        adapter = FakeLogSearchAdapter([])
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="最近半小时 ares-api generateRegisterNo 调顺丰接口超时"
+        ))
+
+        evidence = await LogSearchNode(LogSearchTool(adapter=adapter)).collect(case, allow_log_search=True)
+
+        self.assertEqual("gap", evidence[0].type)
+        self.assertEqual("log_no_hits", evidence[0].content["reason_code"])
+        self.assertGreater(len(adapter.queries), 3)
+        services = {query.service for query in adapter.queries}
+        self.assertIn("ares-api", services)
+        self.assertIn("applog_ares-api", services)
+        self.assertIn(None, services)
+        keywords = {keyword for query in adapter.queries for keyword in query.keywords}
+        for expected in ("超时", "timeout", "Read timed out", "顺丰", "shunfeng", "SFExpress"):
+            self.assertIn(expected, keywords)
+        attempts = evidence[0].content["attempts"]
+        self.assertEqual(len(adapter.queries), len(attempts))
+        self.assertTrue(all("hit_count" in attempt for attempt in attempts))
+
+    async def test_context_log_hit_is_not_treated_as_diagnostic_error(self):
+        adapter = FakeLogSearchAdapter([
+            LogHit(service="ares-api", message="发送门诊流水号请求 generateRegisterNo")
+        ])
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="最近半小时 ares-api generateRegisterNo 调顺丰接口超时"
+        ))
+
+        evidence = await LogSearchNode(LogSearchTool(adapter=adapter)).collect(case, allow_log_search=True)
+
+        self.assertEqual("log", evidence[0].type)
+        self.assertEqual("log_context_found", evidence[0].content["reason_code"])
+        self.assertFalse(evidence[0].content["root_cause_confirmed"])
+
     async def test_query_failure_is_not_reported_as_no_hits(self):
         case = InvestigationCase(user_input="今天上午 traceId:abc timeout", time_window="今天上午", entities={"trace_id": "abc", "error_type": "timeout"})
 

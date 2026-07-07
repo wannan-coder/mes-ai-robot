@@ -21,6 +21,7 @@ from services.historical_case_service import HistoricalCaseRetriever
 from services.knowledge_ingest import KnowledgeIngestor
 from services.knowledge_store import KnowledgeStore
 from services.llm_summarizer import EvidenceLlmSummarizer
+from services.query_expander import StructuredQueryExpander
 from tools.graphrag_locator import GraphRAGLocator
 from tools.houyi_query_templates import HouyiSQLVerifier, resolve_houyi_field
 from tools.log_search import LogSearchNode
@@ -39,9 +40,11 @@ class DiagnosisRuntimeGraph:
         synthesizer: DiagnosisSynthesizer | None = None,
         diagnosis_store: DiagnosisStore | None = None,
         knowledge_store: KnowledgeStore | None = None,
+        query_expander: StructuredQueryExpander | None = None,
         auto_ingest: bool = True,
     ) -> None:
         self.case_builder = case_builder or CaseBuilder()
+        self.query_expander = query_expander or StructuredQueryExpander()
         self.knowledge_store = knowledge_store or KnowledgeStore()
         if auto_ingest:
             self._ingest_default_knowledge()
@@ -226,6 +229,7 @@ class DiagnosisRuntimeGraph:
             "sql_no_rows": "Houyi 模板查无记录",
             "sql_template_not_applicable": "当前线索不适用 Houyi 模板",
             "sql_template_missing": "未匹配到安全 SQL 模板",
+            "sql_not_primary_path": "当前场景不是 Houyi 数据库验证主路径",
             "sql_auth_failed": "Houyi 登录态失效",
             "sql_query_failed": "Houyi 查询失败",
             "sql_disabled": "Houyi 未启用",
@@ -257,6 +261,11 @@ class DiagnosisRuntimeGraph:
 
     async def _case_build(self, state: DiagnosisState) -> DiagnosisState:
         case = self.case_builder.build(state["request"])
+        try:
+            case = await self.query_expander.expand_case(case)
+        except Exception as exc:
+            if case.clues:
+                case.clues.warnings.append(f"llm_query_expansion_unavailable: {exc}")
         return {"case": case}
 
     async def _memory_load(self, state: DiagnosisState) -> DiagnosisState:
@@ -350,6 +359,8 @@ class DiagnosisRuntimeGraph:
         return os.getenv(env_name, "false").lower() in {"1", "true", "yes", "on"}
 
     def _houyi_template(self, case: InvestigationCase) -> tuple[str | None, dict[str, Any]]:
+        if case.entities.get("problem_family") == "external_api_timeout" and not any(case.entities.get(key) for key in ("patient_id", "order_id", "visit_id")):
+            return None, {"reason_code": "sql_not_primary_path", "problem_family": "external_api_timeout"}
         if case.entities.get("field") and case.entities.get("visit_id"):
             resolved = resolve_houyi_field(case.entities["field"])
             if not resolved:

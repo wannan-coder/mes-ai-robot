@@ -136,6 +136,21 @@ class ElasticsearchCliAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("fields.app", profile.service_field)
         self.assertEqual("rest_message", profile.message_field)
 
+    def test_time_range_supports_recent_half_hour(self):
+        adapter = ElasticsearchCliLogSearchAdapter(
+            cli_path="es-cli",
+            instance="aliyun-ops-es-applog-prod",
+            runner=FakeEsRunner(),
+        )
+
+        half_hour = adapter._time_range("最近半小时")
+        thirty_minutes = adapter._time_range("最近30分钟")
+
+        self.assertIsNotNone(half_hour)
+        self.assertIsNotNone(thirty_minutes)
+        self.assertIn("gte", half_hour)
+        self.assertIn("gte", thirty_minutes)
+
 
 if __name__ == "__main__":
     unittest.main()

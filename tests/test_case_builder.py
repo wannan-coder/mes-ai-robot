@@ -67,6 +67,21 @@ class CaseBuilderTest(unittest.TestCase):
         self.assertEqual("generateRegisterNo", case.clues.api_names[0].value)
         self.assertIn("timeout", case.entities.get("error_type", ""))
 
+    def test_extracts_external_api_timeout_family(self):
+        case = CaseBuilder().build(SupportDiagnosisRequest(
+            message="最近半小时 ares-api generateRegisterNo 调顺丰接口超时"
+        ))
+
+        self.assertEqual("最近半小时", case.time_window)
+        self.assertEqual("最近半小时", case.clues.time_window.raw)
+        self.assertEqual("ares-api", case.entities["service"])
+        self.assertEqual("generateRegisterNo", case.entities["api_name"])
+        self.assertEqual("顺丰", case.entities["external_service"])
+        self.assertEqual("external_api_timeout", case.entities["problem_family"])
+        self.assertEqual("顺丰", case.clues.external_services[0].value)
+        self.assertEqual("external_api_timeout", case.clues.problem_families[0].value)
+        self.assertNotIn("business_anchor", case.missing_slots)
+
     def test_normalizes_external_clinical_situation_field(self):
         case = CaseBuilder().build(SupportDiagnosisRequest(
             message="最近 patientId:73657 baseInfo.clinicalSituation 保存失败"

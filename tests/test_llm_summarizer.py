@@ -131,6 +131,34 @@ class EvidenceLlmSummarizerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("field_length_observation", prompt_text)
         self.assertIn("不得声称 SQL 已证明字段超限", prompt_text)
 
+    async def test_prompt_includes_log_attempts_and_sql_not_primary_path(self):
+        client = FakeChatClient()
+        case = InvestigationCase(
+            user_input="最近半小时 ares-api generateRegisterNo 调顺丰接口超时",
+            evidence=[
+                Evidence(
+                    type="gap",
+                    source="LogSearch",
+                    summary="no hits",
+                    content={
+                        "reason_code": "log_no_hits",
+                        "attempts": [
+                            {"mode": "service_api_keyword", "service": "ares-api", "keywords": ["generateRegisterNo", "超时"], "hit_count": 0},
+                            {"mode": "api_keyword", "service": None, "keywords": ["generateRegisterNo", "timeout"], "hit_count": 0},
+                        ],
+                    },
+                ),
+                Evidence(type="gap", source="Houyi", summary="not primary", content={"reason_code": "sql_not_primary_path"}),
+            ],
+        )
+
+        await EvidenceLlmSummarizer(client=client).summarize(case)
+
+        prompt_text = str(client.messages)
+        self.assertIn("attempts", prompt_text)
+        self.assertIn("sql_not_primary_path", prompt_text)
+        self.assertIn("不能只写“日志查不到”", prompt_text)
+
 
 if __name__ == "__main__":
     unittest.main()

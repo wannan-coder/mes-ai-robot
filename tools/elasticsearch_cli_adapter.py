@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -225,6 +226,14 @@ class ElasticsearchCliLogSearchAdapter(LogSearchAdapter):
         now = datetime.now(timezone.utc)
         if not time_window:
             return {"gte": (now - timedelta(hours=24)).isoformat(), "lte": now.isoformat()}
+        if "最近半小时" in time_window:
+            return {"gte": (now - timedelta(minutes=30)).isoformat(), "lte": now.isoformat()}
+        relative = re.search(r"最近\s*(\d+)\s*(分钟|小时|天)", time_window)
+        if relative:
+            amount = int(relative.group(1))
+            unit = relative.group(2)
+            delta = timedelta(minutes=amount) if unit == "分钟" else timedelta(hours=amount) if unit == "小时" else timedelta(days=amount)
+            return {"gte": (now - delta).isoformat(), "lte": now.isoformat()}
         if "最近2小时" in time_window:
             return {"gte": (now - timedelta(hours=2)).isoformat(), "lte": now.isoformat()}
         if "最近24小时" in time_window:

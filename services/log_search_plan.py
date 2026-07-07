@@ -6,6 +6,11 @@ from models.support_diagnosis_models import InvestigationCase, LogSearchPlan, Ti
 class LogSearchPlanner:
     """Build a bounded log query plan from extracted diagnosis clues."""
 
+    TIMEOUT_TERMS = ("超时", "timeout", "timed out", "Read timed out", "SocketTimeoutException")
+    EXTERNAL_SERVICE_TERMS = {
+        "顺丰": ("顺丰", "shunfeng", "SFExpress", "SF"),
+    }
+
     def plan(self, case: InvestigationCase) -> LogSearchPlan:
         keywords = self._keywords(case)
         fields = self._fields(case)
@@ -78,6 +83,61 @@ class LogSearchPlanner:
             reason="using bounded time window and error keywords",
         )
 
+    def attempts(self, case: InvestigationCase, primary: LogSearchPlan | None = None) -> list[LogSearchPlan]:
+        primary = primary or self.plan(case)
+        if primary.trace_id or primary.request_id:
+            return [primary.model_copy(update={"keywords": self._attempt_keywords(primary)})]
+
+        attempts: list[LogSearchPlan] = []
+        seen: set[tuple[str, str | None, tuple[str, ...], str]] = set()
+
+        def add(mode: str, service: str | None, keywords: list[str], reason: str, time_window: TimeWindow | None = None) -> None:
+            cleaned = list(dict.fromkeys([value for value in keywords if value]))[:8]
+            if not cleaned:
+                return
+            current_time = time_window or primary.time_window
+            key = (mode, service, tuple(cleaned), current_time.raw)
+            if key in seen:
+                return
+            seen.add(key)
+            attempts.append(primary.model_copy(update={
+                "mode": mode,
+                "service": service,
+                "keywords": cleaned,
+                "time_window": current_time,
+                "reason": reason,
+            }))
+
+        base_keywords = self._attempt_keywords(primary)
+        service_variants = self._service_variants(primary.service)
+        add(primary.mode, primary.service, base_keywords, primary.reason)
+        for service in service_variants[1:]:
+            add("service_variant_keyword", service, base_keywords, "retry with service alias")
+
+        api_names = primary.api_names or self._api_names(case)
+        timeout_terms = self._timeout_terms(case, primary)
+        external_terms = self._external_terms(case)
+
+        for service in service_variants:
+            for timeout_term in timeout_terms:
+                add("service_api_keyword", service, [*api_names, timeout_term], "retry service/API with timeout synonym")
+            if external_terms:
+                add("service_api_keyword", service, [*api_names, external_terms[0]], "retry service/API with external service term")
+
+        if api_names:
+            for timeout_term in timeout_terms:
+                add("api_keyword", None, [*api_names, timeout_term], "retry API name without service filter")
+            add("api_keyword", None, api_names, "retry API name only without service filter")
+
+        if external_terms:
+            for timeout_term in timeout_terms:
+                add("external_service_keyword", None, [external_terms[0], timeout_term], "retry external service with timeout synonym")
+            add("external_service_keyword", None, external_terms[:3], "retry external service aliases only")
+
+        if len(attempts) == 1 and base_keywords:
+            add("expanded_keyword_time", None, base_keywords, "retry keywords without service filter")
+        return attempts[:30]
+
     def _time_window(self, case: InvestigationCase) -> TimeWindow:
         if case.clues and case.clues.time_window.raw:
             return case.clues.time_window
@@ -103,6 +163,38 @@ class LogSearchPlanner:
         for value in values:
             parts.extend(part.strip() for part in str(value).split(",") if part.strip())
         return list(dict.fromkeys(parts))[:8]
+
+    def _attempt_keywords(self, plan: LogSearchPlan) -> list[str]:
+        return list(dict.fromkeys([*plan.keywords, *plan.api_names, *plan.business_terms]))[:8]
+
+    def _service_variants(self, service: str | None) -> list[str | None]:
+        if not service:
+            return [None]
+        variants = [service]
+        if service.startswith("applog_"):
+            variants.append(service.removeprefix("applog_"))
+        else:
+            variants.append(f"applog_{service}")
+        return list(dict.fromkeys(variants))
+
+    def _timeout_terms(self, case: InvestigationCase, plan: LogSearchPlan) -> list[str]:
+        values = [*plan.keywords, str(case.entities.get("error_type") or "")]
+        joined = ",".join(values).lower()
+        if "超时" in joined or "timeout" in joined:
+            return list(self.TIMEOUT_TERMS)
+        return []
+
+    def _external_terms(self, case: InvestigationCase) -> list[str]:
+        values: list[str] = []
+        canonical = str(case.entities.get("external_service") or "")
+        if case.clues:
+            values.extend(item.value for item in case.clues.external_services)
+        if canonical:
+            values.append(canonical)
+        terms: list[str] = []
+        for value in values:
+            terms.extend(self.EXTERNAL_SERVICE_TERMS.get(value, (value,)))
+        return list(dict.fromkeys(terms))
 
     def _fields(self, case: InvestigationCase) -> list[str]:
         if case.clues and case.clues.fields:

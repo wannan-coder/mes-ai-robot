@@ -82,6 +82,20 @@ class EvidenceBundleTest(unittest.TestCase):
         self.assertIn("graph_candidates_found", bundle.evidence_grade_reasons)
         self.assertIn("historical_case_matched", bundle.evidence_grade_reasons)
 
+    def test_context_log_hit_does_not_verify_diagnosis(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[
+                Evidence(type="log", source="LogSearch", summary="context", content={"reason_code": "log_context_found", "root_cause_confirmed": False}),
+                Evidence(type="historical_case", source="DEN", summary="similar"),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("probable", bundle.diagnosis_level)
+        self.assertIn("log_context_found", bundle.evidence_grade_reasons)
+
 
 if __name__ == "__main__":
     unittest.main()

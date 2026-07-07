@@ -70,6 +70,8 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         self.assertEqual([], clues.api_names)
         self.assertEqual([], clues.raw_terms)
         self.assertEqual([], clues.service_candidates)
+        self.assertEqual([], clues.external_services)
+        self.assertEqual([], clues.problem_families)
 
     def test_log_search_plan_accepts_service_api_mode(self):
         plan = LogSearchPlan(
@@ -84,6 +86,11 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         self.assertEqual("service_api_keyword", dumped["mode"])
         self.assertEqual(["generateRegisterNo"], dumped["api_names"])
         self.assertEqual([], dumped["nested_paths"])
+
+    def test_log_search_plan_accepts_fallback_modes(self):
+        for mode in ("service_variant_keyword", "api_keyword", "external_service_keyword", "expanded_keyword_time"):
+            plan = LogSearchPlan(mode=mode, keywords=["timeout"])
+            self.assertEqual(mode, plan.mode)
 
     def test_stream_event_defaults_and_final_payload(self):
         event = DiagnosisStreamEvent(event="step", step="case_build", title="线索抽取", status="running")

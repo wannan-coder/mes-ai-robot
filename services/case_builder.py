@@ -13,6 +13,7 @@ class CaseBuilder:
     TIME_PATTERNS = [
         re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?:\s*[~-]\s*\d{1,2}:\d{2})?"),
         re.compile(r"\d{1,2}:\d{2}\s*[~-]\s*\d{1,2}:\d{2}"),
+        re.compile(r"最近\s*(?:半|[0-9一二两三四五六七八九十]+)\s*(?:分钟|小时|天)"),
         re.compile(r"(?:今天|昨日|昨天|前天)(?:上午|下午|晚上|凌晨)?"),
         re.compile(r"(?:上午|下午|晚上|凌晨)(?:\s*\d{1,2}(?:点|:\d{2})?)?"),
         re.compile(r"(?:刚才|现在|最近(?:\s*\d+\s*(?:分钟|小时|天))?)"),
@@ -31,6 +32,9 @@ class CaseBuilder:
         "MysqlDataTruncation", "Data too long", "Error updating database", "Exception",
         "timeout", "failed", "报错", "异常", "失败", "超时", "状态不一致",
     ]
+    EXTERNAL_SERVICE_ALIASES = {
+        "顺丰": ("顺丰", "shunfeng", "sfexpress", "sf express", "sf"),
+    }
     FIELD_PATTERN = re.compile(r"\b[a-z][A-Za-z0-9_]*(?:\.[a-zA-Z][A-Za-z0-9_]*)?\b")
     FIELD_ALIASES = {
         "baseinfo.clinicalsituation": "clinical_situation",
@@ -74,6 +78,14 @@ class CaseBuilder:
         if error_keywords:
             entities["error_type"] = ", ".join(error_keywords)
 
+        external_services = self._extract_external_services(text)
+        if external_services:
+            entities["external_service"] = external_services[0]
+
+        problem_families = self._problem_families(entities, error_keywords, services, api_names, external_services)
+        if problem_families:
+            entities["problem_family"] = problem_families[0]
+
         fields = self._extract_fields(text)
         if fields:
             entities["field"] = fields[0]
@@ -83,7 +95,17 @@ class CaseBuilder:
         missing = self._missing_slots(text, entities, time_window)
         symptom = text.strip()[:500] if text.strip() else ""
 
-        clues = self._build_clues(entities, time_window, error_keywords, fields, api_paths, services, api_names)
+        clues = self._build_clues(
+            entities,
+            time_window,
+            error_keywords,
+            fields,
+            api_paths,
+            services,
+            api_names,
+            external_services,
+            problem_families,
+        )
 
         return InvestigationCase(
             source=request.source,
@@ -168,11 +190,34 @@ class CaseBuilder:
             names.append(value)
         return list(dict.fromkeys(names))
 
+    def _extract_external_services(self, text: str) -> list[str]:
+        lower = text.lower()
+        services: list[str] = []
+        for canonical, aliases in self.EXTERNAL_SERVICE_ALIASES.items():
+            if any(alias.lower() in lower for alias in aliases):
+                services.append(canonical)
+        return list(dict.fromkeys(services))
+
+    def _problem_families(
+        self,
+        entities: dict[str, str],
+        error_keywords: list[str],
+        services: list[str],
+        api_names: list[str],
+        external_services: list[str],
+    ) -> list[str]:
+        errors = ",".join(error_keywords).lower()
+        is_timeout = "timeout" in errors or "超时" in errors
+        if is_timeout and services and api_names and external_services:
+            return ["external_api_timeout"]
+        return []
+
     def _missing_slots(self, text: str, entities: dict[str, str], time_window: str) -> list[str]:
         missing = []
         if not time_window:
             missing.append("time_window")
-        if not any(k in entities for k in ("patient_id", "order_id", "visit_id", "trace_id", "request_id", "api_path", "jira_key")):
+        has_service_api_anchor = bool(entities.get("service") and entities.get("api_name"))
+        if not any(k in entities for k in ("patient_id", "order_id", "visit_id", "trace_id", "request_id", "api_path", "jira_key")) and not has_service_api_anchor:
             missing.append("business_anchor")
         if not (entities.get("error_type") or entities.get("field") or any(word in text for word in ("报错", "异常", "失败"))):
             missing.append("error_message")
@@ -187,6 +232,8 @@ class CaseBuilder:
         api_paths: list[str],
         services: list[str],
         api_names: list[str],
+        external_services: list[str],
+        problem_families: list[str],
     ) -> ExtractedClues:
         clues = ExtractedClues(
             time_window=TimeWindow(raw=time_window, confidence="high" if time_window else "low"),
@@ -211,11 +258,19 @@ class CaseBuilder:
             ClueValue(value=value, source="rule", confidence="high", reason="matched service candidate")
             for value in services
         ]
+        clues.external_services = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched external service alias")
+            for value in external_services
+        ]
+        clues.problem_families = [
+            ClueValue(value=value, source="rule", confidence="high", reason="matched structured problem family")
+            for value in problem_families
+        ]
         clues.api_names = [
             ClueValue(value=value, source="rule", confidence="high", reason="matched api or method name")
             for value in api_names
         ]
-        raw_values = [*services, *api_names]
+        raw_values = [*services, *api_names, *external_services, *problem_families]
         clues.raw_terms = [
             ClueValue(value=value, source="rule", confidence="medium", reason="matched raw search term")
             for value in list(dict.fromkeys(raw_values))
