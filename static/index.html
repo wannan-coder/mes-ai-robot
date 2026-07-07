@@ -53,10 +53,11 @@
       padding: 12px 14px;
       border-radius: 8px;
       line-height: 1.58;
-      white-space: pre-wrap;
       word-break: break-word;
       border: 1px solid transparent;
     }
+    .user .content { white-space: pre-wrap; }
+    .assistant .content { white-space: normal; }
     .user {
       align-self: flex-end;
       background: #1769e0;
@@ -71,6 +72,66 @@
       margin-top: 8px;
       color: #657084;
       font-size: 12px;
+    }
+    .progress {
+      display: grid;
+      gap: 4px;
+      margin-bottom: 10px;
+      color: #4b5565;
+      font-size: 13px;
+    }
+    .progress:empty { display: none; }
+    .progress-row {
+      display: grid;
+      grid-template-columns: 18px 1fr;
+      gap: 6px;
+      align-items: start;
+    }
+    .progress-row.running { color: #1769e0; }
+    .progress-row.done { color: #236b3b; }
+    .progress-row.skipped { color: #7a5b12; }
+    .progress-row.failed { color: #a33b2b; }
+    .progress-icon {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      text-align: center;
+    }
+    .result:empty { display: none; }
+    .md h2, .md h3, .md h4 {
+      margin: 8px 0 6px;
+      line-height: 1.35;
+      font-weight: 700;
+    }
+    .md h2 { font-size: 17px; }
+    .md h3 { font-size: 15px; }
+    .md h4 { font-size: 14px; }
+    .md p { margin: 6px 0; }
+    .md ul, .md ol {
+      margin: 6px 0 8px 20px;
+      padding: 0;
+    }
+    .md li { margin: 3px 0; }
+    .md strong { font-weight: 700; }
+    .md code {
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: #eef2f7;
+      color: #243047;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    .md pre {
+      margin: 8px 0;
+      padding: 10px;
+      overflow-x: auto;
+      border-radius: 6px;
+      background: #111827;
+      color: #f8fafc;
+      white-space: pre;
+    }
+    .md pre code {
+      padding: 0;
+      background: transparent;
+      color: inherit;
     }
     footer {
       padding: 14px max(20px, calc((100vw - 920px) / 2));
@@ -109,23 +170,151 @@
   </footer>
 
   <script>
+    const Markdown = {
+      escape(value) {
+        return String(value || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      },
+      inline(value) {
+        let html = this.escape(value);
+        html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+        html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        return html;
+      },
+      render(markdown) {
+        const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n');
+        const html = [];
+        let listType = '';
+        let inCode = false;
+        const codeLines = [];
+        const closeList = () => {
+          if (listType) {
+            html.push(`</${listType}>`);
+            listType = '';
+          }
+        };
+        for (const rawLine of lines) {
+          const line = rawLine.trimEnd();
+          if (line.trim().startsWith('```')) {
+            if (inCode) {
+              html.push(`<pre><code>${this.escape(codeLines.join('\n'))}</code></pre>`);
+              codeLines.length = 0;
+              inCode = false;
+            } else {
+              closeList();
+              inCode = true;
+            }
+            continue;
+          }
+          if (inCode) {
+            codeLines.push(rawLine);
+            continue;
+          }
+          if (!line.trim()) {
+            closeList();
+            continue;
+          }
+          const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+          if (heading) {
+            closeList();
+            const level = Math.min(heading[1].length + 1, 4);
+            html.push(`<h${level}>${this.inline(heading[2])}</h${level}>`);
+            continue;
+          }
+          const ordered = /^\d+\.\s+(.+)$/.exec(line);
+          if (ordered) {
+            if (listType !== 'ol') {
+              closeList();
+              listType = 'ol';
+              html.push('<ol>');
+            }
+            html.push(`<li>${this.inline(ordered[1])}</li>`);
+            continue;
+          }
+          const unordered = /^[-*]\s+(.+)$/.exec(line);
+          if (unordered) {
+            if (listType !== 'ul') {
+              closeList();
+              listType = 'ul';
+              html.push('<ul>');
+            }
+            html.push(`<li>${this.inline(unordered[1])}</li>`);
+            continue;
+          }
+          closeList();
+          html.push(`<p>${this.inline(line)}</p>`);
+        }
+        closeList();
+        if (inCode) {
+          html.push(`<pre><code>${this.escape(codeLines.join('\n'))}</code></pre>`);
+        }
+        return html.join('');
+      }
+    };
+
     const API = {
+      payload(message) {
+        return {
+          message,
+          source: 'web',
+          options: {
+            allow_sql: true,
+            allow_log_search: true,
+            allow_deep_investigation: false
+          }
+        };
+      },
       async diagnose(message) {
         const response = await fetch('/api/support/diagnose', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message,
-            source: 'web',
-            options: {
-              allow_sql: true,
-              allow_log_search: true,
-              allow_deep_investigation: false
-            }
-          })
+          body: JSON.stringify(this.payload(message))
         });
         if (!response.ok) throw new Error(await response.text() || response.statusText);
         return response.json();
+      },
+      async diagnoseStream(message, handlers) {
+        const response = await fetch('/api/support/diagnose/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.payload(message))
+        });
+        if (!response.ok) throw new Error(await response.text() || response.statusText);
+        if (!response.body || !response.body.getReader) throw new Error('浏览器不支持流式响应');
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\n\n/);
+          buffer = parts.pop() || '';
+          for (const part of parts) {
+            const event = this.parseSse(part);
+            if (event) handlers.onEvent(event);
+          }
+        }
+        if (buffer.trim()) {
+          const event = this.parseSse(buffer);
+          if (event) handlers.onEvent(event);
+        }
+      },
+      parseSse(block) {
+        let name = '';
+        const dataLines = [];
+        for (const line of block.split(/\n/)) {
+          if (line.startsWith('event:')) name = line.slice(6).trim();
+          if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) return null;
+        const payload = JSON.parse(dataLines.join('\n'));
+        payload.event = payload.event || name;
+        return payload;
       }
     };
 
@@ -150,16 +339,77 @@
         this.add('user', message);
         const pending = this.add('assistant', '诊断中...');
         try {
-          const data = await API.diagnose(message);
-          pending.querySelector('.content').textContent = this.render(data);
-          pending.querySelector('.meta').textContent = `Case ${data.case_id} · ${data.confidence} · ${data.stage}`;
+          await this.sendStream(message, pending);
         } catch (error) {
-          pending.querySelector('.content').textContent = `请求失败：${error.message}`;
-          pending.querySelector('.meta').textContent = '';
+          this.prepareStreamNode(pending);
+          this.addProgress(pending, 'fallback', '流式连接不可用，已切换普通诊断', 'skipped', error.message);
+          try {
+            const data = await API.diagnose(message);
+            this.renderFinal(pending, data);
+          } catch (fallbackError) {
+            pending.querySelector('.content').textContent = `请求失败：${fallbackError.message}`;
+            pending.querySelector('.meta').textContent = '';
+          }
         } finally {
           button.disabled = false;
           input.focus();
         }
+      },
+      async sendStream(message, node) {
+        this.prepareStreamNode(node);
+        let finalData = null;
+        await API.diagnoseStream(message, {
+          onEvent: (event) => {
+            if (event.event === 'started') {
+              this.addProgress(node, 'started', event.title || '开始诊断', event.status, event.message);
+              return;
+            }
+            if (event.event === 'step') {
+              this.addProgress(node, event.step || event.title, event.title || event.step, event.status, event.message);
+              return;
+            }
+            if (event.event === 'final') {
+              finalData = event.data;
+              this.renderFinal(node, event.data);
+              return;
+            }
+            if (event.event === 'error') {
+              this.addProgress(node, 'error', event.title || '诊断失败', 'failed', event.message);
+              throw new Error(event.message || '诊断失败');
+            }
+          }
+        });
+        if (!finalData) throw new Error('流式响应未返回最终诊断结果');
+      },
+      prepareStreamNode(node) {
+        const content = node.querySelector('.content');
+        if (!content.querySelector('.progress')) {
+          content.classList.remove('md');
+          content.innerHTML = '<div class="progress"></div><div class="result md"></div>';
+          node._progress = new Map();
+        }
+      },
+      addProgress(node, key, title, status, message) {
+        const progress = node.querySelector('.progress');
+        if (!progress) return;
+        const id = String(key || title || 'step');
+        const row = node._progress && node._progress.get(id) || document.createElement('div');
+        const state = status || 'done';
+        const icons = { running: '○', done: '✓', skipped: '-', failed: '!' };
+        row.className = `progress-row ${state}`;
+        row.innerHTML = `<span class="progress-icon">${icons[state] || '·'}</span><span><strong>${Markdown.escape(title || id)}</strong>${message ? `：${Markdown.escape(message)}` : ''}</span>`;
+        if (!row.parentNode) {
+          progress.appendChild(row);
+          if (node._progress) node._progress.set(id, row);
+        }
+        node.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      },
+      renderFinal(node, data) {
+        const target = node.querySelector('.result') || node.querySelector('.content');
+        target.classList.add('md');
+        target.innerHTML = Markdown.render(this.render(data));
+        node.querySelector('.meta').textContent = `Case ${data.case_id} · ${data.confidence} · ${data.stage}`;
+        node.scrollIntoView({ behavior: 'smooth', block: 'end' });
       },
       render(data) {
         const actions = (data.next_actions || []).slice(0, 4);
@@ -186,9 +436,13 @@
         const logReason = reason('LogSearch');
         if (logReason === 'log_no_hits') labels.push('日志已检索但未命中');
         if (logReason === 'log_profile_missing') labels.push('日志配置或 profile 待确认');
+        if (logReason === 'log_query_failed') labels.push('日志查询失败');
+        if (logReason === 'log_query_too_broad') labels.push('日志查询条件过宽，已跳过');
         const sqlReason = reason('Houyi');
         if (sqlReason === 'sql_auth_failed') labels.push('Houyi 登录态失效');
         if (sqlReason === 'sql_no_rows') labels.push('Houyi 模板查无记录');
+        if (sqlReason === 'sql_template_not_applicable') labels.push('Houyi 模板不适用当前线索');
+        if (sqlReason === 'sql_template_missing') labels.push('未匹配到 Houyi 安全模板');
         return labels.slice(0, 5);
       },
       add(role, text) {

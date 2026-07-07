@@ -120,3 +120,12 @@ class DiagnosisResponse(BaseModel):
     missing_slots: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
     deep_report_paths: list[str] = Field(default_factory=list)
+
+
+class DiagnosisStreamEvent(BaseModel):
+    event: Literal["started", "step", "final", "error"]
+    step: str | None = None
+    title: str = ""
+    status: Literal["pending", "running", "done", "skipped", "failed"] = "done"
+    message: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)

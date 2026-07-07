@@ -80,6 +80,9 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             auto_ingest=False,
         )
 
+    async def _stream_events(self, runtime, request):
+        return [event async for event in runtime.run_stream(request)]
+
     async def test_sparse_message_goes_to_need_more_info(self):
         log = SpyLogNode()
         runtime = self._runtime(log_search_node=log)
@@ -220,6 +223,54 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             item.source == "Houyi" and item.content.get("reason_code") == "sql_template_not_applicable"
             for item in response.evidence
         ))
+
+    async def test_stream_contains_started_steps_and_final(self):
+        runtime = self._runtime(log_search_node=NoHitLogNode())
+
+        events = await self._stream_events(runtime, SupportDiagnosisRequest(
+            message="今天上午 ares-api 请求门诊流水号接口 generateRegisterNo 超时，提示 timeout threshold 10 sec",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        self.assertEqual("started", events[0].event)
+        self.assertTrue(any(item.event == "step" and item.step == "case_build" and item.status == "running" for item in events))
+        self.assertTrue(any(item.event == "step" and item.step == "log_search" for item in events))
+        self.assertEqual("final", events[-1].event)
+        self.assertIn("case_id", events[-1].data)
+
+    async def test_stream_gap_steps_do_not_stop_final(self):
+        runtime = self._runtime(log_search_node=NoHitLogNode())
+
+        events = await self._stream_events(runtime, SupportDiagnosisRequest(
+            message="今天上午 ares-api 请求门诊流水号接口 generateRegisterNo 超时，提示 timeout threshold 10 sec",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        log_done = [item for item in events if item.step == "log_search" and item.status in {"done", "failed", "skipped"}][-1]
+        houyi_done = [item for item in events if item.step == "houyi_verify" and item.status in {"done", "failed", "skipped"}][-1]
+        self.assertEqual("log_no_hits", log_done.data["reason_code"])
+        self.assertEqual("sql_template_not_applicable", houyi_done.data["reason_code"])
+        self.assertEqual("final", events[-1].event)
+
+    async def test_stream_sparse_message_still_returns_final(self):
+        runtime = self._runtime()
+
+        events = await self._stream_events(runtime, SupportDiagnosisRequest(message="问题"))
+
+        self.assertEqual("final", events[-1].event)
+        self.assertEqual("need_more_info", events[-1].data["stage"])
+
+    async def test_stream_runtime_exception_returns_error(self):
+        class BrokenRuntime(DiagnosisRuntimeGraph):
+            async def _case_build(self, state):
+                raise RuntimeError("case builder exploded")
+
+        runtime = BrokenRuntime(auto_ingest=False)
+
+        events = await self._stream_events(runtime, SupportDiagnosisRequest(message="今天上午 timeout"))
+
+        self.assertEqual("error", events[-1].event)
+        self.assertIn("case builder exploded", events[-1].message)
 
 
 class SupportDiagnosisPersistenceTest(unittest.IsolatedAsyncioTestCase):

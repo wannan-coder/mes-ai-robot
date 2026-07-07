@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 
 from agents.support_diagnosis import SupportDiagnosisAgent
-from models.support_diagnosis_models import DiagnosisResponse, SupportDiagnosisRequest
+from models.support_diagnosis_models import DiagnosisResponse, DiagnosisStreamEvent, SupportDiagnosisRequest
 from services.diagnosis_runtime_graph import DiagnosisRuntimeGraph
 from services.diagnosis_store import DiagnosisStore
 from services.knowledge_store import KnowledgeStore
@@ -24,6 +25,19 @@ router = APIRouter(prefix="/api/support", tags=["support-diagnosis"])
 @router.post("/diagnose", response_model=DiagnosisResponse)
 async def diagnose(request: SupportDiagnosisRequest) -> DiagnosisResponse:
     return await SupportDiagnosisAgent().diagnose(request)
+
+
+def encode_sse(event: DiagnosisStreamEvent) -> str:
+    return f"event: {event.event}\ndata: {event.model_dump_json()}\n\n"
+
+
+@router.post("/diagnose/stream")
+async def diagnose_stream(request: SupportDiagnosisRequest) -> StreamingResponse:
+    async def event_generator():
+        async for event in DiagnosisRuntimeGraph().run_stream(request):
+            yield encode_sse(event)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 @router.get("/diagnose/health")

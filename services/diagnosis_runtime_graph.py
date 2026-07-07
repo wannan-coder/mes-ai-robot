@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 try:
     from langgraph.graph import END, START, StateGraph
@@ -10,7 +10,7 @@ except ModuleNotFoundError:  # Local test environments may install requirements 
     START = "__start__"
     StateGraph = None
 
-from models.support_diagnosis_models import DiagnosisResponse, Evidence, InvestigationCase, SupportDiagnosisRequest
+from models.support_diagnosis_models import DiagnosisResponse, DiagnosisStreamEvent, Evidence, InvestigationCase, SupportDiagnosisRequest
 from services.case_builder import CaseBuilder
 from services.diagnosis_state import DiagnosisState
 from services.diagnosis_store import DiagnosisStore
@@ -74,6 +74,158 @@ class DiagnosisRuntimeGraph:
             case = result.get("case") or self.case_builder.build(request)
             response = self.synthesizer.synthesize(case)
         return response
+
+    async def run_stream(self, request: SupportDiagnosisRequest) -> AsyncIterator[DiagnosisStreamEvent]:
+        state: DiagnosisState = {
+            "request": request,
+            "case": None,
+            "memory_context": {},
+            "memory_evidence": [],
+            "knowledge_evidence": [],
+            "graph_evidence": [],
+            "log_evidence": [],
+            "sql_evidence": [],
+            "gaps": [],
+            "final_response": None,
+        }
+        yield DiagnosisStreamEvent(event="started", title="开始诊断", status="running", message="正在初始化诊断链路")
+        try:
+            async for event in self._run_stream_steps(state):
+                yield event
+        except Exception as exc:
+            yield DiagnosisStreamEvent(event="error", title="诊断失败", status="failed", message=str(exc))
+
+    async def _run_stream_steps(self, state: DiagnosisState) -> AsyncIterator[DiagnosisStreamEvent]:
+        async for event in self._stream_node_events("case_build", "线索抽取", self._case_build, state):
+            yield event
+        if self._route_after_case_build(state) == "need_more_info":
+            async for event in self._stream_node_events("synthesize", "诊断结论生成", self._synthesize, state):
+                yield event
+            async for event in self._stream_node_events("evidence_persist", "证据保存", self._evidence_persist, state):
+                yield event
+            response = state.get("final_response")
+            if response is None:
+                raise RuntimeError("stream finished without final response")
+            yield DiagnosisStreamEvent(event="final", title="诊断完成", status="done", message="诊断完成", data=response.model_dump())
+            return
+
+        for step, title, node in (
+            ("memory_load", "历史案例检索", self._memory_load),
+            ("knowledge_retrieve", "知识库检索", self._knowledge_retrieve),
+            ("graphify_locate", "代码图谱定位", self._graphify_locate),
+            ("log_search", "日志检索", self._log_search),
+            ("houyi_verify", "Houyi 数据验证", self._houyi_verify),
+            ("synthesize", "诊断结论生成", self._synthesize),
+            ("evidence_persist", "证据保存", self._evidence_persist),
+        ):
+            async for event in self._stream_node_events(step, title, node, state):
+                yield event
+        response = state.get("final_response")
+        if response is None:
+            case = state.get("case") or self.case_builder.build(state["request"])
+            response = self.synthesizer.synthesize(case)
+        yield DiagnosisStreamEvent(event="final", title="诊断完成", status="done", message="诊断完成", data=response.model_dump())
+
+    async def _stream_node_events(
+        self,
+        step: str,
+        title: str,
+        node: Callable[[DiagnosisState], Awaitable[DiagnosisState]],
+        state: DiagnosisState,
+    ) -> AsyncIterator[DiagnosisStreamEvent]:
+        yield DiagnosisStreamEvent(event="step", step=step, title=title, status="running", message=f"正在{title}")
+        try:
+            update = await node(state)
+            state.update(update)
+            yield self._step_done(step, title, state)
+        except Exception as exc:
+            yield DiagnosisStreamEvent(event="step", step=step, title=title, status="failed", message=f"{title}失败：{exc}")
+            if step == "case_build":
+                raise
+
+    def _step_done(self, step: str, title: str, state: DiagnosisState) -> DiagnosisStreamEvent:
+        status = "done"
+        message = f"{title}完成"
+        data: dict[str, Any] = {}
+        if step == "case_build":
+            case = self._case(state)
+            entities = case.entities
+            clues = []
+            for key in ("service", "api_name", "trace_id", "request_id", "patient_id", "order_id", "visit_id", "field", "error_type"):
+                if entities.get(key):
+                    clues.append(f"{key}={entities[key]}")
+            message = "线索抽取完成" + (f"：{', '.join(clues[:5])}" if clues else "")
+            data = {"entities": entities, "missing_slots": case.missing_slots}
+        elif step == "memory_load":
+            count = len(state.get("memory_evidence", []))
+            message = f"历史案例检索完成：找到 {count} 条相似记录" if count else "历史案例检索完成：未找到高可信相似记录"
+            data = {"count": count}
+        elif step == "knowledge_retrieve":
+            count = len(state.get("knowledge_evidence", []))
+            message = f"知识库检索完成：命中 {count} 条参考" if count else "知识库检索完成：未命中参考"
+            data = {"count": count}
+        elif step == "graphify_locate":
+            evidence = state.get("graph_evidence", [])
+            gaps = [item for item in evidence if item.type == "gap"]
+            if gaps:
+                status = "failed"
+                message = gaps[0].summary
+            else:
+                count = sum(len(item.content.get("modules", [])) for item in evidence)
+                message = f"Graphify 已定位 {count} 个候选模块" if count else "Graphify 已完成代码图谱定位"
+            data = self._event_data_from_evidence(evidence)
+        elif step == "log_search":
+            status, message, data = self._tool_step_result(state.get("log_evidence", []), "日志已命中", "日志检索完成")
+        elif step == "houyi_verify":
+            status, message, data = self._tool_step_result(state.get("sql_evidence", []), "Houyi 已执行只读模板", "Houyi 数据验证完成")
+        elif step == "synthesize":
+            response = state.get("final_response")
+            message = "诊断结论生成完成"
+            data = {"case_id": response.case_id, "confidence": response.confidence} if response else {}
+        elif step == "evidence_persist":
+            message = "证据保存完成"
+        return DiagnosisStreamEvent(event="step", step=step, title=title, status=status, message=message, data=data)
+
+    def _tool_step_result(self, evidence: list[Evidence], success_message: str, default_message: str) -> tuple[str, str, dict[str, Any]]:
+        if any(item.type != "gap" for item in evidence):
+            return "done", success_message, self._event_data_from_evidence(evidence)
+        reason_code = ""
+        summary = default_message
+        if evidence:
+            item = evidence[0]
+            reason_code = str(item.content.get("reason_code") or "")
+            summary = self._message_for_reason(item.source, reason_code) or item.summary or default_message
+        status = "skipped" if reason_code in {"sql_template_not_applicable", "sql_disabled", "log_disabled", "log_query_too_broad"} else "failed" if reason_code.endswith("_failed") or reason_code in {"log_profile_missing", "sql_auth_failed", "sql_template_missing"} else "done"
+        return status, summary, self._event_data_from_evidence(evidence)
+
+    def _event_data_from_evidence(self, evidence: list[Evidence]) -> dict[str, Any]:
+        if not evidence:
+            return {"count": 0}
+        reason_codes = [item.content.get("reason_code") for item in evidence if item.content.get("reason_code")]
+        return {
+            "count": len(evidence),
+            "types": [item.type for item in evidence],
+            "reason_codes": reason_codes,
+            "reason_code": reason_codes[0] if reason_codes else "",
+        }
+
+    def _message_for_reason(self, source: str, reason_code: str) -> str:
+        messages = {
+            "log_success": "日志已命中",
+            "log_no_hits": "日志已检索但未命中",
+            "log_query_failed": "日志查询失败",
+            "log_query_too_broad": "日志查询条件过宽，已跳过",
+            "log_profile_missing": "日志配置或 profile 不完整",
+            "log_disabled": "日志检索未启用",
+            "sql_success": "Houyi 已执行只读模板",
+            "sql_no_rows": "Houyi 模板查无记录",
+            "sql_template_not_applicable": "当前线索不适用 Houyi 模板",
+            "sql_template_missing": "未匹配到安全 SQL 模板",
+            "sql_auth_failed": "Houyi 登录态失效",
+            "sql_query_failed": "Houyi 查询失败",
+            "sql_disabled": "Houyi 未启用",
+        }
+        return messages.get(reason_code, "")
 
     def _build_graph(self):
         if StateGraph is None:

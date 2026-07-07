@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import unittest
 
+from pydantic import ValidationError
+
 from models.support_diagnosis_models import (
     ClueValue,
     DiagnosisResponse,
+    DiagnosisStreamEvent,
     Evidence,
     ExtractedClues,
     InvestigationCase,
@@ -68,6 +71,21 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         self.assertEqual("service_api_keyword", dumped["mode"])
         self.assertEqual(["generateRegisterNo"], dumped["api_names"])
         self.assertEqual([], dumped["nested_paths"])
+
+    def test_stream_event_defaults_and_final_payload(self):
+        event = DiagnosisStreamEvent(event="step", step="case_build", title="线索抽取", status="running")
+        self.assertEqual({}, event.data)
+        self.assertEqual("case_build", event.step)
+
+        response = DiagnosisResponse(case_id="case-1", summary="ok")
+        final = DiagnosisStreamEvent(event="final", status="done", data=response.model_dump())
+        self.assertEqual("case-1", final.data["case_id"])
+
+    def test_stream_event_rejects_invalid_values(self):
+        with self.assertRaises(ValidationError):
+            DiagnosisStreamEvent(event="unknown")
+        with self.assertRaises(ValidationError):
+            DiagnosisStreamEvent(event="step", status="unknown")
 
 
 if __name__ == "__main__":
