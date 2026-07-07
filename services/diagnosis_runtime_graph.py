@@ -360,6 +360,11 @@ class DiagnosisRuntimeGraph:
             if not resolved:
                 return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
             return "visit_field_length_by_patient_id", {"field": resolved[1], "patient_id": case.entities["patient_id"]}
+        if case.entities.get("field") and case.entities.get("order_id"):
+            resolved = resolve_houyi_field(case.entities["field"])
+            if not resolved:
+                return None, {"reason_code": "sql_template_missing", "field": case.entities["field"]}
+            return "visit_field_length_by_order_id", {"field": resolved[1], "order_id": case.entities["order_id"]}
         if case.entities.get("patient_id"):
             return "recent_visits_by_patient_id", {"patient_id": case.entities["patient_id"]}
         if case.entities.get("order_id"):

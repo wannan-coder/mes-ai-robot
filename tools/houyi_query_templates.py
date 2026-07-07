@@ -9,7 +9,7 @@ from tools.houyi_tool import HouyiTool, create_houyi_tool
 
 ALLOWED_TABLE_FIELDS: dict[str, set[str]] = {
     "ace_patients_visit": {"id", "patients_id", "clinical_situation"},
-    "ace_patients_visit_order": {"id", "patient_id", "status", "create_time", "update_time", "diaphragm_code"},
+    "ace_patients_visit_order": {"id", "patients_id", "visit_id", "order_status", "created_at", "updated_at", "diaphragm_code"},
     "ace_patients": {"id", "name"},
 }
 
@@ -78,17 +78,28 @@ TEMPLATES: dict[str, HouyiQueryTemplate] = {
     "orders_by_patient_id": HouyiQueryTemplate(
         name="orders_by_patient_id",
         required_params=("patient_id",),
-        sql="SELECT id, patient_id, status, create_time FROM ace_patients_visit_order WHERE patient_id = {patient_id}",
+        sql="SELECT id, patients_id, visit_id, order_status, created_at FROM ace_patients_visit_order WHERE patients_id = {patient_id}",
     ),
     "orders_by_patient_id_recent": HouyiQueryTemplate(
         name="orders_by_patient_id_recent",
         required_params=("patient_id",),
-        sql="SELECT id, patient_id, status, create_time FROM ace_patients_visit_order WHERE patient_id = {patient_id} ORDER BY create_time DESC LIMIT 10",
+        sql="SELECT id, patients_id, visit_id, order_status, created_at FROM ace_patients_visit_order WHERE patients_id = {patient_id} ORDER BY created_at DESC LIMIT 10",
     ),
     "order_status_by_order_id": HouyiQueryTemplate(
         name="order_status_by_order_id",
         required_params=("order_id",),
-        sql="SELECT id, patient_id, status, create_time, update_time FROM ace_patients_visit_order WHERE id = {order_id}",
+        sql="SELECT id, patients_id, visit_id, order_status, created_at, updated_at FROM ace_patients_visit_order WHERE id = {order_id}",
+    ),
+    "visit_field_length_by_order_id": HouyiQueryTemplate(
+        name="visit_field_length_by_order_id",
+        required_params=("field", "order_id"),
+        sql=(
+            "SELECT o.id AS order_id, o.patients_id, o.visit_id, "
+            "CHAR_LENGTH(v.{field}) AS field_length, v.{field} "
+            "FROM ace_patients_visit_order o "
+            "LEFT JOIN ace_patients_visit v ON v.id = o.visit_id "
+            "WHERE o.id = {order_id}"
+        ),
     ),
     "field_length_check": HouyiQueryTemplate(
         name="field_length_check",

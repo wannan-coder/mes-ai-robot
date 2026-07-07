@@ -242,6 +242,20 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("clinical_situation", houyi.params["field"])
         self.assertEqual("73657", houyi.params["patient_id"])
 
+    async def test_order_field_uses_houyi_field_length_template(self):
+        houyi = SpyHouyiVerifier()
+        runtime = self._runtime(houyi_verifier=houyi)
+
+        await runtime.run(SupportDiagnosisRequest(
+            message="今天上午订单 orderId:123456 保存失败，错误是 clinical_situation too long",
+            options={"allow_sql": True},
+        ))
+
+        self.assertTrue(houyi.called)
+        self.assertEqual("visit_field_length_by_order_id", houyi.template_name)
+        self.assertEqual("clinical_situation", houyi.params["field"])
+        self.assertEqual("123456", houyi.params["order_id"])
+
     async def test_timeout_without_business_anchor_marks_houyi_not_applicable(self):
         runtime = self._runtime(log_search_node=NoHitLogNode())
 

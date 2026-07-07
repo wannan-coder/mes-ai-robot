@@ -153,3 +153,18 @@
 - 未执行真实 Houyi / ES 查询，外部工具失败与未命中场景通过 fake/mock 覆盖。
 - 可后续在真实环境补一次 `/api/support/diagnose/stream` 冒烟，确认 UI 展示文案符合预期。
 
+## 追加修复：Houyi 订单表字段模板
+
+- 触发背景：页面复测 `orderId:123456 clinical_situation too long` 时，Houyi 已登录且 CLI 配置正常，但 SQL 返回 `Unknown column 'patient_id' in 'field list'`。
+- 根因：`ace_patients_visit_order` 模板字段与真实表结构不一致。真实字段为 `patients_id`、`visit_id`、`order_status`、`created_at`、`updated_at`，旧模板误用 `patient_id`、`status`、`create_time`、`update_time`。
+- 修改：
+  - 修正 `tools/houyi_query_templates.py` 中订单相关模板字段。
+  - 新增 `visit_field_length_by_order_id` 模板，通过 `ace_patients_visit_order.visit_id` 关联 `ace_patients_visit.id` 验证 `clinical_situation` 字段长度。
+  - 调整 `DiagnosisRuntimeGraph` 与兼容 `DiagnosisRuntime`：`orderId + clinical_situation` 优先走字段长度模板。
+  - 修正 `HouyiTool.query_order_info` 的订单表字段。
+- 真实 Houyi 验证：
+  - SQL: `SELECT o.id AS order_id, o.patients_id, o.visit_id, CHAR_LENGTH(v.clinical_situation) AS field_length, v.clinical_situation FROM ace_patients_visit_order o LEFT JOIN ace_patients_visit v ON v.id = o.visit_id WHERE o.id = 123456`
+  - 结果：查询成功，返回 `order_id=123456`、`patients_id=8451`、`visit_id=111904`、`field_length=0`。
+- 回归验证：
+  - `python -m unittest tests.test_houyi_query_templates tests.test_diagnosis_runtime_graph`：27 tests passed。
+  - `python -m unittest discover tests`：119 tests passed。

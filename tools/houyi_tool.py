@@ -166,7 +166,7 @@ class HouyiTool:
             table="ace_patients_visit_order",
             id_field="id",
             id_value=order_id,
-            columns=["id", "diaphragm_code", "status", "patient_id", "create_time", "update_time"],
+            columns=["id", "diaphragm_code", "order_status", "patients_id", "visit_id", "created_at", "updated_at"],
             cluster_name=cluster_name,
         )
 

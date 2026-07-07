@@ -104,6 +104,35 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("sql", evidence.type)
         self.assertIn("id = 217819", tool.sql)
 
+    async def test_order_status_template_uses_real_order_columns(self):
+        tool = FakeHouyiTool()
+        evidence = await HouyiSQLVerifier(tool).execute_template(
+            "order_status_by_order_id",
+            {"order_id": 123456},
+            allow_sql=True,
+        )
+
+        self.assertEqual("sql", evidence.type)
+        self.assertIn("patients_id", tool.sql)
+        self.assertIn("visit_id", tool.sql)
+        self.assertIn("order_status", tool.sql)
+        self.assertNotIn("patient_id", tool.sql)
+        self.assertNotIn("create_time", tool.sql)
+
+    async def test_visit_field_length_by_order_id_template(self):
+        tool = FakeHouyiTool()
+        evidence = await HouyiSQLVerifier(tool).execute_template(
+            "visit_field_length_by_order_id",
+            {"order_id": 123456, "field": "clinical_situation"},
+            allow_sql=True,
+        )
+
+        self.assertEqual("sql", evidence.type)
+        self.assertIn("ace_patients_visit_order o", tool.sql)
+        self.assertIn("LEFT JOIN ace_patients_visit v ON v.id = o.visit_id", tool.sql)
+        self.assertIn("CHAR_LENGTH(v.clinical_situation)", tool.sql)
+        self.assertIn("o.id = 123456", tool.sql)
+
 
 if __name__ == "__main__":
     unittest.main()
