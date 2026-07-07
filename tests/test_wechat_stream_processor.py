@@ -102,7 +102,10 @@ class WeChatStreamProcessorTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(ws.sent), 2)
         self.assertEqual([item["seq"] for item in ws.sent], list(range(1, len(ws.sent) + 1)))
         self.assertTrue(ws.sent[-1]["finish"])
+        self.assertIn("【诊断过程】", ws.sent[-1]["content"])
+        self.assertIn("线索抽取完成", ws.sent[-1]["content"])
         self.assertIn("【诊断结论】", ws.sent[-1]["content"])
+        self.assertIn("【下一步建议】", ws.sent[-1]["content"])
         self.assertNotIn("###", ws.sent[-1]["content"])
 
     async def test_group_message_without_mention_is_ignored(self):

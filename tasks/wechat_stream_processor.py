@@ -170,16 +170,19 @@ class WeChatStreamProcessor:
         final_response: DiagnosisResponse | None = None
         seq = 1
         progress_count = 0
+        progress_lines: list[str] = []
+        stream_id = self._stream_id(message)
         async for event in runtime.run_stream(request):
             if event.event == "final":
                 final_response = DiagnosisResponse.model_validate(event.data)
                 continue
             progress = self.formatter.format_progress(event)
             if progress and progress_count < 4:
+                progress_lines.append(progress)
                 success = await self.ws_service.send_stream_chunk(
                     req_id=message.req_id,
-                    stream_id=self._stream_id(message),
-                    content=progress,
+                    stream_id=stream_id,
+                    content=self._progress_block(progress_lines),
                     seq=seq,
                     finish=False,
                 )
@@ -191,7 +194,8 @@ class WeChatStreamProcessor:
             raise RuntimeError("诊断链路未返回最终结果")
 
         segments = self.formatter.format_response(final_response)
-        await self._send_segments(message, segments, start_seq=seq)
+        prefix_blocks = [self._progress_block(progress_lines)] if progress_lines else None
+        await self._send_segments(message, segments, start_seq=seq, prefix_blocks=prefix_blocks)
 
     async def _handle_supervisor_message(self, message: WSMessageCallback, role: str, session_id: str) -> None:
         from langchain_core.messages import HumanMessage
@@ -260,20 +264,32 @@ class WeChatStreamProcessor:
         segments = self._split_content(content)
         await self._send_segments(message, segments)
 
-    async def _send_segments(self, message: WSMessageCallback, segments: list[str], start_seq: int = 1) -> None:
-        """Send semantic chunks to WeCom with sequential seq and final marker."""
+    async def _send_segments(
+        self,
+        message: WSMessageCallback,
+        segments: list[str],
+        start_seq: int = 1,
+        prefix_blocks: list[str] | None = None,
+    ) -> None:
+        """Send cumulative stream updates.
+
+        WeCom refreshes the same stream message when stream.id is reused, so
+        every update must contain all content that should remain visible.
+        """
         if not segments:
             segments = ["诊断完成，但暂无可展示内容。"]
 
         seq = start_seq
         stream_id = self._stream_id(message)
+        visible_blocks = [block for block in (prefix_blocks or []) if block.strip()]
         for i, segment in enumerate(segments):
             is_last = i == len(segments) - 1
+            visible_blocks.append(segment)
 
             success = await self.ws_service.send_stream_chunk(
                 req_id=message.req_id,
                 stream_id=stream_id,
-                content=segment,
+                content="\n\n".join(visible_blocks),
                 seq=seq,
                 finish=is_last,
             )
@@ -281,7 +297,8 @@ class WeChatStreamProcessor:
             if not success:
                 print(f"[ERROR] 流式推送失败: seq={seq}")
                 # 推送失败，尝试一次性发送完整内容
-                await self.ws_service.send_complete_response(message.req_id, stream_id, "\n\n".join(segments))
+                fallback_blocks = [block for block in (prefix_blocks or []) if block.strip()] + segments
+                await self.ws_service.send_complete_response(message.req_id, stream_id, "\n\n".join(fallback_blocks))
                 return
 
             seq += 1
@@ -335,6 +352,13 @@ class WeChatStreamProcessor:
 
     def _stream_id(self, message: WSMessageCallback) -> str:
         return message.stream_id or message.msg_id or message.req_id
+
+    def _progress_block(self, progress_lines: list[str]) -> str:
+        if not progress_lines:
+            return ""
+        lines = ["【诊断过程】"]
+        lines.extend(f"{index}. {line}" for index, line in enumerate(progress_lines, start=1))
+        return "\n".join(lines)
 
     async def _send_error(self, message: WSMessageCallback, error: str) -> None:
         """发送错误消息"""
