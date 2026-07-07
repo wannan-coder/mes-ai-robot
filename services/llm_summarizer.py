@@ -100,9 +100,16 @@ class EvidenceLlmSummarizer:
             "keywords",
             "matched_keywords",
             "source_files",
+            "diagnostic_scope",
+            "root_cause_confirmed",
+            "interpretation_guardrail",
+            "columns",
+            "data",
         ):
             if key in content:
                 compact_content[key] = content[key]
+        if "data" in compact_content and isinstance(compact_content["data"], list):
+            compact_content["data"] = compact_content["data"][:3]
         if item.type == "historical_case":
             for key in ("root_cause_pattern",):
                 if key in compact_content:

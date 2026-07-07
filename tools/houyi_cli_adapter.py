@@ -86,6 +86,7 @@ class HouyiCliClient:
                 "row_count": int(parsed.get("row_count", len(data) if isinstance(data, list) else 1)),
                 "error": parsed.get("error"),
                 "cluster": self.instance_name,
+                "columns": parsed.get("columns", []),
             }
         if isinstance(parsed, list):
             return {"success": True, "data": parsed, "row_count": len(parsed), "error": None, "cluster": self.instance_name}

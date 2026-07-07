@@ -168,3 +168,17 @@
 - 回归验证：
   - `python -m unittest tests.test_houyi_query_templates tests.test_diagnosis_runtime_graph`：27 tests passed。
   - `python -m unittest discover tests`：119 tests passed。
+
+## 追加修复：区分 SQL 观测值与根因确认
+
+- 触发背景：修复 Houyi 字段后，真实接口返回 `field_length=0`，但最终 LLM 将 `sql_success` 误表达为“SQL 确认字段超限”。
+- 根因：诊断链路把“Houyi 模板执行成功并返回行”与“SQL 已证明当前失败根因”混为一谈。
+- 修改：
+  - `HouyiCliClient` 保留 Houyi 返回的 `columns`，便于最终摘要看到字段含义。
+  - `HouyiSQLVerifier` 对 `visit_field_length_by_*` 模板增加 `diagnostic_scope=field_length_observation`、`root_cause_confirmed=false` 和解释 guardrail。
+  - `EvidenceBundleBuilder` 不再把 `root_cause_confirmed=false` 的 SQL evidence 作为根因 verified 依据。
+  - `EvidenceLlmSummarizer` compact input 传递 SQL 观测字段、数据和 guardrail。
+  - `FINAL_SUMMARY_PROMPT` 明确禁止将 `root_cause_confirmed=false` 写成 SQL 已证明字段超限或容量不足。
+- 回归验证：
+  - `python -m unittest tests.test_houyi_query_templates tests.test_llm_summarizer tests.test_evidence_bundle`：19 tests passed。
+  - `python -m unittest discover tests`：120 tests passed。

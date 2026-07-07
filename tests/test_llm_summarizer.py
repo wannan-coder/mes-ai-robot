@@ -100,6 +100,37 @@ class EvidenceLlmSummarizerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("sql_auth_failed", prompt_text)
         self.assertIn("禁止使用“已确认根因”", prompt_text)
 
+    async def test_non_confirming_sql_observation_does_not_verify_root_cause(self):
+        client = FakeChatClient()
+        case = InvestigationCase(
+            user_input="今天上午 orderId:123456 clinical_situation too long",
+            evidence=[
+                Evidence(
+                    type="sql",
+                    source="Houyi",
+                    summary="Houyi template visit_field_length_by_order_id executed",
+                    content={
+                        "reason_code": "sql_success",
+                        "template": "visit_field_length_by_order_id",
+                        "diagnostic_scope": "field_length_observation",
+                        "root_cause_confirmed": False,
+                        "columns": ["order_id", "field_length"],
+                        "data": [[123456, 0]],
+                    },
+                ),
+                Evidence(type="historical_case", source="DEN-26993", summary="similar"),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+        await EvidenceLlmSummarizer(client=client).summarize_bundle(bundle)
+
+        self.assertEqual("probable", bundle.diagnosis_level)
+        prompt_text = str(client.messages)
+        self.assertIn("root_cause_confirmed", prompt_text)
+        self.assertIn("field_length_observation", prompt_text)
+        self.assertIn("不得声称 SQL 已证明字段超限", prompt_text)
+
 
 if __name__ == "__main__":
     unittest.main()

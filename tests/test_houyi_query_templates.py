@@ -132,6 +132,8 @@ class HouyiQueryTemplatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("LEFT JOIN ace_patients_visit v ON v.id = o.visit_id", tool.sql)
         self.assertIn("CHAR_LENGTH(v.clinical_situation)", tool.sql)
         self.assertIn("o.id = 123456", tool.sql)
+        self.assertEqual("field_length_observation", evidence.content["diagnostic_scope"])
+        self.assertFalse(evidence.content["root_cause_confirmed"])
 
 
 if __name__ == "__main__":

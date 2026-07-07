@@ -84,6 +84,8 @@ class EvidenceBundleBuilder:
         if item.type == "log":
             return reason_code in {"", "log_success"}
         if item.type == "sql":
+            if item.content.get("root_cause_confirmed") is False:
+                return False
             return reason_code in {"", "sql_success"}
         return False
 

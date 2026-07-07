@@ -133,8 +133,27 @@ class HouyiSQLVerifier:
         summary = f"Houyi template {template_name} executed" if reason_code == "sql_success" else f"Houyi template {template_name} returned no rows"
         evidence_type = "sql" if reason_code == "sql_success" else "gap"
         confidence = 0.8 if reason_code == "sql_success" else 0.25
-        return Evidence(type=evidence_type, source="Houyi", summary=summary, content={"reason_code": reason_code, "template": template_name, **result}, confidence=confidence)
+        diagnostic_content = self._diagnostic_content(template_name, result) if reason_code == "sql_success" else {}
+        return Evidence(
+            type=evidence_type,
+            source="Houyi",
+            summary=summary,
+            content={"reason_code": reason_code, "template": template_name, **diagnostic_content, **result},
+            confidence=confidence,
+        )
 
     def _is_auth_error(self, error: str) -> bool:
         lower = error.lower()
         return "not authenticated" in lower or "login" in lower or "cookie" in lower
+
+    def _diagnostic_content(self, template_name: str, result: dict[str, Any]) -> dict[str, Any]:
+        if not template_name.startswith("visit_field_length_by_"):
+            return {}
+        return {
+            "diagnostic_scope": "field_length_observation",
+            "root_cause_confirmed": False,
+            "interpretation_guardrail": (
+                "This template observes the current field length only; it does not by itself prove "
+                "that the failed request payload exceeded the database column capacity."
+            ),
+        }
