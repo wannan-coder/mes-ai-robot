@@ -7,11 +7,13 @@ from pydantic import ValidationError
 from models.support_diagnosis_models import (
     ClueValue,
     DiagnosisResponse,
+    DiagnosisReport,
     DiagnosisStreamEvent,
     Evidence,
     ExtractedClues,
     InvestigationCase,
     LogSearchPlan,
+    ReportItem,
     SupportDiagnosisRequest,
     TimeWindow,
 )
@@ -49,6 +51,21 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
 
         self.assertEqual("verified", response.diagnosis_level)
         self.assertEqual("sql_success", response.evidence_grade)
+
+    def test_diagnosis_report_defaults_and_response_serialization(self):
+        report = DiagnosisReport(conclusion="ok", verified_evidence=[ReportItem(title="日志", detail="命中")])
+        response = DiagnosisResponse(case_id="case-1", summary="s", report=report)
+        dumped = response.model_dump()
+
+        self.assertEqual("技术支持诊断报告", report.title)
+        self.assertEqual([], report.historical_references)
+        self.assertEqual("ok", dumped["report"]["conclusion"])
+        self.assertEqual("日志", dumped["report"]["verified_evidence"][0]["title"])
+
+    def test_response_report_is_optional(self):
+        response = DiagnosisResponse(case_id="case-1", summary="s")
+
+        self.assertIsNone(response.report)
 
     def test_case_serializes_structured_clues_without_breaking_entities(self):
         case = InvestigationCase(

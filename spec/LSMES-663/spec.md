@@ -606,3 +606,606 @@ Graphify located 20 candidate modules
 - LLM 仍可能越权表达，因此后端 fallback summary 必须已经满足等级约束。
 - 前端默认开启工具会继续暴露登录态 / profile 问题，因此 health 和最终输出必须把工具状态讲清楚。
 - 当前 workspace / group 缺少 AGENTS.md，已记录为流程缺口；本设计基于用户确认的 feature 分支继续推进。
+
+---
+
+# LSMES-663 追加设计：技术支持诊断报告增强
+
+## 用户追加确认内容
+
+- 用户在网页端和企微端复测后确认：当前输出仍“不够像技术支持”，主要缺少具体解决方案、历史相似案例详情和日志命中详情。
+- 用户确认采用方案 A：后端新增统一 `DiagnosisReport` 展示层，网页端和企微端都基于同一个 report 渲染。
+- 用户确认架构边界：
+  - `EvidenceBundleBuilder` 继续负责证据分类和等级。
+  - `DiagnosisSynthesizer` 继续负责 `summary / confidence / diagnosis_level / next_actions`。
+  - 新增 `DiagnosisReportBuilder` 负责面向用户的技术支持报告结构。
+  - 网页端和企微端优先渲染 `DiagnosisResponse.report`，无 report 时 fallback 旧逻辑。
+- 用户确认接口字段与展示结构：
+  - `DiagnosisResponse` 新增可选 `report` 字段。
+  - report 展示 `诊断结论 / 判断状态 / 已验证证据 / 历史参考案例 / 候选代码路径 / 可立即处理 / 根因验证路径 / 长期修复建议 / 证据缺口 / 需要补充的信息`。
+- 用户确认兜底策略：
+  - report 构建不依赖 LLM 成功。
+  - LLM 失败、工具失败、日志未命中、Houyi 不适用等场景都必须生成可读报告。
+  - report 构建失败时 fallback 到旧 `summary + next_actions`。
+
+## 追加背景
+
+在已完成诊断可信度硬化、流式输出和 Markdown 渲染后，用户继续在网页端和企微端验证技术支持 agent。
+
+典型输入：
+
+```text
+今天上午 ares-api 请求门诊流水号接口 generateRegisterNo 超时，提示 timeout threshold 10 sec
+```
+
+当前网页端输出示例暴露的问题：
+
+```text
+已验证证据显示：Found 4 diagnostic log hits
+
+证据状态：
+- Graphify 已定位候选代码
+- 日志已命中
+- Houyi 模板不适用当前线索
+
+下一步建议：
+1. 补充或确认 patientId、orderId、visitId、患者姓名、门诊流水号等业务锚点后再进行 Houyi 数据验证
+```
+
+当前企微端输出虽然展示了诊断过程和部分 evidence，但仍存在：
+
+- 诊断结论中出现内部摘要 `Found 4 diagnostic log hits`。
+- 相似案例只显示数量，没有展示可复用的历史根因、临时处理和相关代码。
+- “下一步建议”偏验证动作，不像技术支持可直接执行的解决方案。
+- 网页端和企微端分别拼装展示，输出丰富度不一致。
+
+这说明 LSMES-663 前一阶段解决了“不能把 gap / historical / graph 写成已确认根因”的可信度问题，但尚未解决“可信之后如何更有用、更像技术支持报告”的产品体验问题。
+
+## 当前实现补充分析
+
+### 网页端展示
+
+相关文件：
+
+- `static/index.html`
+
+当前网页端 `render(data)` 主要拼接：
+
+- `data.summary`
+- `evidenceStatus(data.evidence)`
+- `data.next_actions`
+
+它没有展开：
+
+- `log` evidence 的 `hits` / `attempts`
+- `historical_case` evidence 的原始案例字段
+- `graph` evidence 的候选模块 detail
+- `sql` evidence 的观测值和 guardrail
+
+因此即便后端 evidence 里已有较多信息，网页端仍显示得比较薄。
+
+### 企微端展示
+
+相关文件：
+
+- `services/wechat_output_formatter.py`
+
+企微端已经有较多 formatter 逻辑，例如：
+
+- `_log_evidence_detail()`
+- `_graph_evidence_detail()`
+- `_next_action_lines()`
+
+但仍存在两个问题：
+
+1. formatter 是企微私有逻辑，网页端复用不到。
+2. 历史案例只统计数量，不展示案例详情。
+
+### 历史案例结构
+
+相关文件：
+
+- `services/historical_case_service.py`
+- `data/historical_cases/den_26993.json`
+
+历史案例 JSON 已包含可用于技术支持输出的字段：
+
+```json
+{
+  "case_key": "DEN-26993",
+  "title": "医生提交重启订单报错",
+  "symptom": "医生提交阶段/重启订单时页面返回 Error updating database",
+  "root_cause": "baseInfo.clinicalSituation 超过 ace_patients_visit.clinical_situation 字段容量导致保存失败",
+  "temporary_solution": "缩短阶段临床情况后重新提交",
+  "related_tables": ["ace_patients_visit"],
+  "related_fields": ["clinical_situation", "clinicalSituation"],
+  "related_code": [
+    "VisitOrderController.addVisitBraceOrder",
+    "VisitOrderFacadeService.saveVisitBraceOrder",
+    "AcePatientsVisitMapper.updateByPrimaryKeySelective"
+  ]
+}
+```
+
+当前只显示历史案例数量，浪费了这些可解释字段。
+
+### 日志 evidence 结构
+
+相关文件：
+
+- `tools/log_search.py`
+
+日志 evidence 已包含：
+
+- `reason_code`
+- `diagnostic_scope`
+- `root_cause_confirmed`
+- `plan`
+- `attempts`
+- `hits`
+
+其中 `hits` 最多保留 20 条，`attempts` 记录每轮查询模式、时间窗、服务、traceId/requestId、关键词、命中数和错误。
+
+因此后端具备生成“日志命中详情”和“已尝试检索策略”的条件，不应让用户只看到 `Found 4 diagnostic log hits`。
+
+## 追加目标
+
+- 将技术支持 agent 的最终输出从“摘要 + 状态”升级为“可执行诊断报告”。
+- 网页端和企微端使用同一个后端结构化报告，避免两端展示逻辑割裂。
+- 展开日志命中详情，不能让用户看到内部英文摘要。
+- 展开历史参考案例，脱敏业务 ID，但展示 root cause、temporary solution、related code。
+- 根据问题类型给出可立即处理、根因验证路径和长期修复建议。
+- 保持旧 API 字段兼容，新增字段不破坏已有调用方。
+
+## 追加非目标
+
+- 不让 LLM 自由决定 report 结构。
+- 不把历史案例当作当前事实。
+- 不展示历史案例中的 patientId / orderId / traceId / requestId 具体值。
+- 不新增复杂多轮自动追查闭环。
+- 不修改业务后端仓库。
+
+## 方案比较
+
+### 方案 A：新增统一 DiagnosisReport 展示层，推荐
+
+实现路径：
+
+- 新增 `DiagnosisReport` / `ReportItem` 模型。
+- 新增 `DiagnosisReportBuilder`，基于 `DiagnosisResponse + evidence` 构建结构化报告。
+- `DiagnosisResponse` 新增可选 `report` 字段。
+- 网页端和企微端优先渲染 `report`。
+- 无 report 时 fallback 当前逻辑。
+
+优点：
+
+- 网页和企微展示一致。
+- 后端统一控制脱敏、证据边界和展示丰富度。
+- LLM 失败时仍能生成可用报告。
+- 便于单元测试，避免展示规则散落在多个端。
+
+风险：
+
+- 需要新增模型、builder、前端渲染和企微 formatter 改造。
+- 初版规则可能还需根据真实演示反馈微调文案。
+
+### 方案 B：只增强网页和企微 formatter
+
+实现路径：
+
+- 网页端解析 `evidence` 并展开。
+- 企微端继续维护自己的 formatter。
+
+优点：
+
+- 改动较小。
+
+风险：
+
+- 两端逻辑重复。
+- API 仍缺少“报告结构”。
+- 后续新增入口还会重复实现。
+
+### 方案 C：只改 LLM prompt
+
+实现路径：
+
+- 要求 LLM 输出“解决方案、历史参考、证据缺口”等完整结构。
+
+优点：
+
+- 成本最低。
+
+风险：
+
+- 输出稳定性差。
+- 仍可能把历史案例误写为当前事实。
+- 不利于网页和企微一致展示。
+
+## 推荐架构
+
+```text
+DiagnosisRuntimeGraph
+  -> 收集 evidence
+  -> DiagnosisSynthesizer 生成可信诊断等级
+  -> DiagnosisReportBuilder 生成用户可读报告
+  -> DiagnosisResponse.report
+  -> Web / WeChat 分别渲染 report
+```
+
+### 模块边界
+
+#### EvidenceBundleBuilder
+
+继续负责：
+
+- evidence 分类。
+- `verified / probable / insufficient` 等级计算。
+- `evidence_grade_reasons` 生成。
+
+不负责：
+
+- 前端展示文案。
+- 企微消息分块。
+- 解决方案组织。
+
+#### DiagnosisSynthesizer
+
+继续负责：
+
+- `summary`
+- `confidence`
+- `diagnosis_level`
+- `evidence_grade`
+- `next_actions`
+
+不继续扩展为完整报告生成器，避免职责膨胀。
+
+#### DiagnosisReportBuilder
+
+新增职责：
+
+- 将 `DiagnosisResponse.evidence` 转为用户可读报告。
+- 统一处理日志、人类可读证据、历史案例、代码候选、解决方案、证据缺口。
+- 执行历史案例 ID 脱敏。
+- 对内部摘要做翻译，例如 `Found 4 diagnostic log hits`。
+
+#### Web
+
+`static/index.html`：
+
+- 有 `data.report` 时优先 `renderReport(data.report)`。
+- 无 report 时 fallback 当前 `render(data)`。
+- report 使用 Markdown renderer 展示。
+
+#### WeChat
+
+`WeChatOutputFormatter`：
+
+- 有 `response.report` 时优先渲染 report。
+- 根据企微长度限制分块。
+- 无 report 时 fallback 当前 formatter。
+
+## 接口与数据模型
+
+建议新增模型：
+
+```python
+class ReportItem(BaseModel):
+    title: str
+    detail: str = ""
+    source: str = ""
+    confidence: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DiagnosisReport(BaseModel):
+    title: str = "技术支持诊断报告"
+    conclusion: str = ""
+    status: str = ""
+    verified_evidence: list[ReportItem] = Field(default_factory=list)
+    historical_references: list[ReportItem] = Field(default_factory=list)
+    code_candidates: list[ReportItem] = Field(default_factory=list)
+    immediate_actions: list[str] = Field(default_factory=list)
+    verification_steps: list[str] = Field(default_factory=list)
+    long_term_fixes: list[str] = Field(default_factory=list)
+    evidence_gaps: list[str] = Field(default_factory=list)
+    required_inputs: list[str] = Field(default_factory=list)
+```
+
+`DiagnosisResponse` 新增：
+
+```python
+report: DiagnosisReport | None = None
+```
+
+旧字段保持不变：
+
+- `summary`
+- `confidence`
+- `diagnosis_level`
+- `evidence_grade`
+- `stage`
+- `evidence`
+- `missing_slots`
+- `next_actions`
+- `deep_report_paths`
+
+## 展示结构
+
+### 网页端
+
+展示顺序：
+
+```text
+诊断结论
+判断状态
+已验证证据
+历史参考案例
+候选代码路径
+可立即处理
+根因验证路径
+长期修复建议
+证据缺口
+需要补充的信息
+```
+
+### 企微端
+
+企微需要更紧凑，可合并为：
+
+```text
+【诊断结论】
+【已验证证据】
+【历史参考】
+【处理建议】
+【证据缺口】
+```
+
+其中“处理建议”合并：
+
+- `immediate_actions`
+- `verification_steps`
+- `long_term_fixes`
+
+## 报告生成规则
+
+### 结论生成
+
+优先使用 `response.summary`，但需要拦截内部摘要。
+
+如果 summary 匹配：
+
+```text
+Found N diagnostic log hits
+已验证证据显示：Found N diagnostic log hits
+```
+
+应转为：
+
+```text
+日志已命中 N 条与当前问题相关的记录，说明当前时间窗内确实存在相关异常；根因仍需结合异常栈、耗时字段、上游返回和调用链继续确认。
+```
+
+如果 `diagnosis_level=probable`：
+
+```text
+当前为根因倾向 / 初步判断，尚未完成当前业务对象的日志或数据库直接验证。
+```
+
+如果 `diagnosis_level=insufficient`：
+
+```text
+当前证据不足，需要补充关键信息或恢复工具后继续验证。
+```
+
+### 日志证据
+
+`log` evidence 展示：
+
+```text
+日志：命中 4 条相关记录
+- 命中查询：服务=ares-api，关键词=generateRegisterNo、timeout，时间窗=今天上午
+- 日志1：时间=...，服务=ares-api，traceId=...，摘要=...
+- 日志2：时间=...，服务=ares-api，摘要=...
+- 已执行 14 轮日志查询 fallback
+```
+
+规则：
+
+- 最多展示 3 条 hit。
+- 日志 message 需要截断，避免企微超长。
+- 不展示内部 raw JSON 全量内容。
+- `log_context_found` 不写成根因已验证，只写“上下文日志命中”。
+
+### 历史案例
+
+历史案例最多展示 3 条。
+
+对于 JSON 历史案例：
+
+```text
+DEN-26993：医生提交重启订单报错
+根因模式：baseInfo.clinicalSituation 超过 ace_patients_visit.clinical_situation 字段容量导致保存失败
+临时处理：缩短阶段临床情况后重新提交
+相关代码：VisitOrderController.addVisitBraceOrder、VisitOrderFacadeService.saveVisitBraceOrder
+```
+
+对于知识库检索历史案例：
+
+- 使用 `source_key` 作为标题前缀。
+- 使用 `content_preview` 提取前几行作为 detail。
+- 不展示历史业务 ID。
+
+脱敏规则：
+
+- 历史案例中的 `patientId/orderId/traceId/requestId` 具体值必须脱敏。
+- 可以展示 case_key、标题、根因模式、处理方式、表名、字段名、类名、方法名。
+- 当前用户输入中的业务 ID 可以展示，因为它属于当前 case。
+
+### 代码候选
+
+Graphify evidence 展示：
+
+```text
+代码图谱：定位 20 个候选模块
+- api_componentapi.ComponentAPI.java
+- TimeoutWorker.java
+- SfExpressRpcApi.java
+```
+
+规则：
+
+- 明确写“候选”。
+- 最多展示 5 个模块。
+- 没有 log/sql 直接证据时，不写成已确认根因。
+
+### 可立即处理
+
+基于问题类型生成。
+
+#### Data too long / clinical_situation
+
+```text
+- 先缩短 clinicalSituation / clinical_situation 内容后重试提交。
+- 如果页面允许输入超长文本，先在前端或服务端增加长度校验提示。
+```
+
+#### 外部接口 timeout / generateRegisterNo
+
+```text
+- 先查看命中日志中的异常栈、耗时字段、上游返回码和重试记录。
+- 如果确认上游接口慢，先联系上游服务或临时放宽超时阈值需走变更评估。
+```
+
+### 根因验证路径
+
+通用规则：
+
+- 有日志命中：按 traceId/requestId 追踪同一次调用链。
+- 有 Houyi gap：补充业务锚点后再执行 Houyi 只读模板。
+- 有 Graphify 候选：对照候选代码检查调用路径、异常包装和配置。
+
+### 长期修复建议
+
+#### Data too long
+
+```text
+- 评估字段扩容，例如 VARCHAR 长度调整或 TEXT。
+- 增加前端字数限制。
+- 增加服务端入参长度校验和明确错误提示。
+- 检查导入 / 重试 / 自动补全路径是否绕过校验。
+```
+
+#### Timeout
+
+```text
+- 检查 HTTP client connect/read timeout 配置。
+- 检查连接池耗尽、线程池等待和重试放大。
+- 增加上游接口耗时监控和错误码统计。
+- 对非关键链路评估降级、异步化或失败补偿。
+```
+
+### 证据缺口
+
+来源：
+
+- `gap` evidence。
+- `root_cause_confirmed=false` 的 SQL / log context evidence。
+
+示例：
+
+```text
+- Houyi 暂未形成数据库验证证据：当前缺少可确认业务锚点。
+- 日志查询条件未命中：需要更准确时间窗或 traceId/requestId。
+```
+
+### 需要补充的信息
+
+来源：
+
+- `response.missing_slots`
+- gap reason_code
+- problem family
+
+示例：
+
+```text
+- traceId/requestId
+- 准确发生时间
+- patientId/orderId/visitId
+- 患者姓名或门诊流水号
+- 上游接口耗时或响应码
+```
+
+## 兜底策略
+
+- LLM 成功：允许 summary 更自然，但 report 结构仍由 `DiagnosisReportBuilder` 生成。
+- LLM 失败：report 仍基于 evidence 生成。
+- 工具失败：写入 `evidence_gaps` 和 `verification_steps`，不中断 report。
+- report 构建失败：fallback 到旧 `summary + next_actions`。
+- 没有历史案例：不显示历史参考或显示“未找到高可信历史参考”。
+- 没有日志命中：不显示“已验证证据：日志命中”，改写入证据缺口。
+
+## 测试策略
+
+### 模型测试
+
+- `DiagnosisReport` 默认值和序列化。
+- `DiagnosisResponse(report=...)` 兼容旧字段。
+
+### DiagnosisReportBuilder 测试
+
+- log hit -> 展示人话日志证据，不出现 `Found x diagnostic log hits`。
+- historical case JSON -> 展示 `DEN-26993` 的 `root_cause`、`temporary_solution`、`related_code`。
+- Data too long -> 给出临时处理和长期修复建议。
+- timeout -> 给出日志 / APM / HTTP client / 上游接口验证建议。
+- gaps -> 进入 `evidence_gaps` 和 `required_inputs`。
+- historical case 脱敏：历史 `patientId/orderId/traceId/requestId` 不出现在 report。
+
+### API 测试
+
+- `/api/support/diagnose` 返回 `report`。
+- `/api/support/diagnose/stream` final event data 返回 `report`。
+- 旧字段仍存在。
+
+### 前端测试 / 静态检查
+
+- `static/index.html` 包含 `renderReport`。
+- 有 report 时优先展示 `report`。
+- 无 report 时 fallback 当前 `render(data)`。
+
+### 企微 formatter 测试
+
+- `WeChatOutputFormatter` 优先渲染 `response.report`。
+- 历史案例详情可见但敏感 ID 不可见。
+- 日志命中详情可见。
+- 不出现 `Found x diagnostic log hits`。
+
+### 全量回归
+
+```powershell
+python -m unittest discover tests
+```
+
+## 追加验收标准
+
+- AC9：网页端展示具体日志命中详情，不再显示内部摘要 `Found x diagnostic log hits`。
+- AC10：网页端展示最多 3 条历史参考案例，包含根因模式、临时处理和相关代码，且历史业务 ID 脱敏。
+- AC11：企微端和网页端基于同一个 `DiagnosisResponse.report`，信息结构一致。
+- AC12：timeout 场景给出可立即处理、根因验证路径和长期修复建议。
+- AC13：Data too long 场景给出临时处理、字段验证路径和长期修复建议。
+- AC14：`report` 构建不依赖 LLM；LLM 不可用时仍能返回可读报告。
+- AC15：普通接口和流式接口 final payload 都包含 `report`。
+
+## 追加实施建议
+
+建议作为 LSMES-663 的后续增强任务执行：
+
+1. 新增 `ReportItem` / `DiagnosisReport` 模型。
+2. 新增 `services/diagnosis_report_builder.py`。
+3. 在 `DiagnosisSynthesizer.synthesize()` 或 runtime synthesize 后填充 `response.report`。
+4. 改造 `static/index.html`：有 report 时优先 `renderReport(report)`。
+5. 改造 `WeChatOutputFormatter`：有 report 时优先 report 分块渲染。
+6. 补充模型、report builder、API、stream、前端静态和企微 formatter 测试。
+7. 全量执行 `python -m unittest discover tests`。

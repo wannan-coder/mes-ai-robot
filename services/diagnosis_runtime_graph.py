@@ -14,6 +14,7 @@ from models.support_diagnosis_models import DiagnosisResponse, DiagnosisStreamEv
 from services.anchor_resolver import AnchorResolver
 from services.case_builder import CaseBuilder
 from services.case_enricher import CaseEnricher
+from services.diagnosis_report_builder import DiagnosisReportBuilder
 from services.diagnosis_state import DiagnosisState
 from services.diagnosis_store import DiagnosisStore
 from services.diagnosis_synthesizer import DiagnosisSynthesizer
@@ -427,9 +428,14 @@ class DiagnosisRuntimeGraph:
                 llm_summary = await self.llm_summarizer.summarize_bundle(bundle)
                 if llm_summary:
                     response.summary = llm_summary
+                    response.report = DiagnosisReportBuilder().build(response)
         except Exception as exc:
             case.evidence.append(self._gap("LLM", "LLM summary unavailable", exc))
             response.evidence = case.evidence
+            try:
+                response.report = DiagnosisReportBuilder().build(response)
+            except Exception:
+                response.report = None
         return {"case": case, "final_response": response}
 
     async def _evidence_persist(self, state: DiagnosisState) -> DiagnosisState:

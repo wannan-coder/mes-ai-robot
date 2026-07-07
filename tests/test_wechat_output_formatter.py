@@ -2,11 +2,41 @@ from __future__ import annotations
 
 import unittest
 
-from models.support_diagnosis_models import DiagnosisResponse, Evidence
+from models.support_diagnosis_models import DiagnosisReport, DiagnosisResponse, Evidence, ReportItem
 from services.wechat_output_formatter import WeChatOutputFormatter
 
 
 class WeChatOutputFormatterTest(unittest.TestCase):
+    def test_report_is_used_before_legacy_formatter(self):
+        formatter = WeChatOutputFormatter(max_chunk_chars=2000)
+        response = DiagnosisResponse(
+            case_id="case-wx",
+            summary="Found 4 diagnostic log hits",
+            diagnosis_level="verified",
+            report=DiagnosisReport(
+                conclusion="日志已命中 4 条与当前问题相关的记录。",
+                status="已验证",
+                verified_evidence=[ReportItem(title="日志：命中 4 条相关记录", detail="日志1：时间=2026-07-07，摘要=timeout")],
+                historical_references=[ReportItem(title="DEN-26993：医生提交重启订单报错", detail="根因模式：字段超长\n临时处理：缩短文本")],
+                immediate_actions=["先查看命中日志中的异常栈"],
+                verification_steps=["按 traceId/requestId 追踪调用链"],
+                long_term_fixes=["检查 HTTP client 超时配置"],
+                evidence_gaps=["Houyi 暂未形成数据库验证证据"],
+            ),
+        )
+
+        plain = "\n\n".join(formatter.format_response(response))
+        markdown = formatter.format_markdown_response(response)
+
+        self.assertIn("【诊断结论】", plain)
+        self.assertIn("日志已命中 4 条", plain)
+        self.assertIn("DEN-26993", plain)
+        self.assertIn("缩短文本", plain)
+        self.assertIn("HTTP client", plain)
+        self.assertIn("## 已验证证据", markdown)
+        self.assertNotIn("Found 4 diagnostic log hits", plain)
+        self.assertNotIn("Found 4 diagnostic log hits", markdown)
+
     def test_markdown_is_rendered_as_plain_text_without_internal_codes(self):
         formatter = WeChatOutputFormatter(max_chunk_chars=1000)
         response = DiagnosisResponse(

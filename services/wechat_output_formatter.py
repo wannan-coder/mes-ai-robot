@@ -31,6 +31,8 @@ class WeChatOutputFormatter:
         )
 
     def format_response(self, response: DiagnosisResponse) -> list[str]:
+        if response.report:
+            return self.split_blocks(self._report_plain_blocks(response))
         blocks = [
             self._diagnosis_block(response),
             self._grade_block(response),
@@ -41,6 +43,8 @@ class WeChatOutputFormatter:
 
     def format_markdown_response(self, response: DiagnosisResponse) -> str:
         """Render final diagnosis as WeCom markdown without leaking internals."""
+        if response.report:
+            return "\n\n".join(self._report_markdown_blocks(response))
         sections = [
             self._markdown_diagnosis_block(response),
             self._markdown_status_block(response),
@@ -197,6 +201,82 @@ class WeChatOutputFormatter:
 
     def _collapse_blank_lines(self, text: str) -> str:
         return re.sub(r"\n{3,}", "\n\n", text)
+
+    def _report_plain_blocks(self, response: DiagnosisResponse) -> list[str]:
+        report = response.report
+        if not report:
+            return []
+        blocks = [
+            f"【诊断结论】\n{report.conclusion or response.summary or '暂无诊断摘要'}\n状态：{report.status or self._diagnosis_status_label(response)}",
+        ]
+        evidence_lines = self._report_item_lines(report.verified_evidence)
+        if evidence_lines:
+            blocks.append("【已验证证据】\n" + "\n".join(evidence_lines))
+        historical_lines = self._report_item_lines(report.historical_references)
+        if historical_lines:
+            blocks.append("【历史参考】\n" + "\n".join(historical_lines))
+        action_lines = self._numbered_lines(
+            list(report.immediate_actions) + list(report.verification_steps) + list(report.long_term_fixes)
+        )
+        if action_lines:
+            blocks.append("【处理建议】\n" + "\n".join(action_lines))
+        gap_lines = self._numbered_lines(list(report.evidence_gaps) + list(report.required_inputs))
+        if gap_lines:
+            blocks.append("【证据缺口】\n" + "\n".join(gap_lines))
+        return blocks
+
+    def _report_markdown_blocks(self, response: DiagnosisResponse) -> list[str]:
+        report = response.report
+        if not report:
+            return []
+        blocks = [
+            f"## 诊断结论\n{report.conclusion or response.summary or '暂无诊断摘要'}\n\n## 判断状态\n{report.status or self._diagnosis_status_label(response)}",
+        ]
+        evidence = self._report_item_markdown(report.verified_evidence)
+        if evidence:
+            blocks.append("## 已验证证据\n" + evidence)
+        history = self._report_item_markdown(report.historical_references)
+        if history:
+            blocks.append("## 历史参考\n" + history)
+        actions = self._numbered_lines(list(report.immediate_actions) + list(report.verification_steps) + list(report.long_term_fixes))
+        if actions:
+            blocks.append("## 处理建议\n" + "\n".join(actions))
+        gaps = self._numbered_lines(list(report.evidence_gaps) + list(report.required_inputs))
+        if gaps:
+            blocks.append("## 证据缺口\n" + "\n".join(gaps))
+        return blocks
+
+    def _report_item_lines(self, items) -> list[str]:
+        lines = []
+        for item in items[:5]:
+            title = self.markdown_to_plain(item.title)
+            detail = self.markdown_to_plain(item.detail)
+            lines.append(f"• {title}")
+            for detail_line in detail.splitlines()[:5]:
+                if detail_line.strip():
+                    lines.append(f"  - {detail_line.strip()}")
+        return lines
+
+    def _report_item_markdown(self, items) -> str:
+        lines = []
+        for item in items[:5]:
+            lines.append(f"- **{item.title}**")
+            for detail_line in self.markdown_to_plain(item.detail).splitlines()[:5]:
+                if detail_line.strip():
+                    lines.append(f"  - {detail_line.strip()}")
+            if item.source:
+                lines.append(f"  - 来源：{item.source}")
+        return "\n".join(lines)
+
+    def _numbered_lines(self, values: list[str]) -> list[str]:
+        clean_values = []
+        seen = set()
+        for value in values:
+            clean = self.markdown_to_plain(value)
+            if clean and clean not in seen:
+                clean_values.append(clean)
+                seen.add(clean)
+        return [f"{index}. {value}" for index, value in enumerate(clean_values[:8], start=1)]
 
     def _markdown_diagnosis_block(self, response: DiagnosisResponse) -> str:
         summary = self._diagnosis_summary(response)

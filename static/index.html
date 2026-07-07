@@ -407,9 +407,47 @@
       renderFinal(node, data) {
         const target = node.querySelector('.result') || node.querySelector('.content');
         target.classList.add('md');
-        target.innerHTML = Markdown.render(this.render(data));
+        target.innerHTML = Markdown.render(data.report ? this.renderReport(data.report) : this.render(data));
         node.querySelector('.meta').textContent = `Case ${data.case_id} · ${data.confidence} · ${data.stage}`;
         node.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      },
+      renderReport(report) {
+        const sections = [];
+        const addList = (title, items) => {
+          if (!items || !items.length) return;
+          sections.push(`### ${title}`);
+          sections.push(items.map((item, index) => `${index + 1}. ${item}`).join('\n'));
+        };
+        const addItems = (title, items) => {
+          if (!items || !items.length) return;
+          sections.push(`### ${title}`);
+          sections.push(items.map((item) => {
+            const lines = [`- **${item.title || '未命名'}**`];
+            if (item.detail) {
+              lines.push(String(item.detail).split('\n').map((line) => `  - ${line}`).join('\n'));
+            }
+            if (item.source) lines.push(`  - 来源：${item.source}`);
+            return lines.join('\n');
+          }).join('\n'));
+        };
+        sections.push(`## ${report.title || '技术支持诊断报告'}`);
+        if (report.conclusion) {
+          sections.push('### 诊断结论');
+          sections.push(report.conclusion);
+        }
+        if (report.status) {
+          sections.push('### 判断状态');
+          sections.push(report.status);
+        }
+        addItems('已验证证据', report.verified_evidence);
+        addItems('历史参考案例', report.historical_references);
+        addItems('候选代码路径', report.code_candidates);
+        addList('可立即处理', report.immediate_actions);
+        addList('根因验证路径', report.verification_steps);
+        addList('长期修复建议', report.long_term_fixes);
+        addList('证据缺口', report.evidence_gaps);
+        addList('需要补充的信息', report.required_inputs);
+        return sections.join('\n\n');
       },
       render(data) {
         const actions = (data.next_actions || []).slice(0, 4);

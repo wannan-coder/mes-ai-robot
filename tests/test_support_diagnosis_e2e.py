@@ -139,6 +139,12 @@ class SupportDiagnosisE2ETest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(houyi.observed)
         self.assertTrue(any(item.type == "log" for item in response.evidence))
         self.assertTrue(any(item.source == "Houyi" and item.content.get("diagnostic_scope") == "business_observation" for item in response.evidence))
+        self.assertIsNotNone(response.report)
+        self.assertNotIn("Found 1 diagnostic log hits", response.report.conclusion)
+        self.assertTrue(response.report.verified_evidence)
+        self.assertTrue(response.report.code_candidates)
+        report_text = " ".join(response.report.verification_steps + response.report.long_term_fixes)
+        self.assertIn("HTTP client", report_text)
 
     async def test_order_id_can_observe_business_directly(self):
         houyi = ObservingHouyi()
@@ -149,6 +155,10 @@ class SupportDiagnosisE2ETest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(houyi.observed)
         self.assertTrue(any(item.source == "Houyi" for item in response.evidence))
+        self.assertIsNotNone(response.report)
+        report_text = " ".join(response.report.immediate_actions + response.report.verification_steps + response.report.long_term_fixes)
+        self.assertIn("缩短 clinicalSituation", report_text)
+        self.assertIn("字段扩容", report_text)
 
 
 if __name__ == "__main__":

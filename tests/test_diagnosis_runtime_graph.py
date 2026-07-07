@@ -357,6 +357,8 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("final", events[-1].event)
         self.assertIn("case_id", events[-1].data)
         self.assertIn("diagnosis_level", events[-1].data)
+        self.assertIn("report", events[-1].data)
+        self.assertIn("conclusion", events[-1].data["report"])
 
     async def test_stream_gap_steps_do_not_stop_final(self):
         runtime = self._runtime(log_search_node=NoHitLogNode())
@@ -381,6 +383,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual("final", events[-1].event)
         self.assertEqual("need_more_info", events[-1].data["stage"])
+        self.assertIn("report", events[-1].data)
 
     async def test_stream_runtime_exception_returns_error(self):
         class BrokenRuntime(DiagnosisRuntimeGraph):

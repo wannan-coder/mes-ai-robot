@@ -38,6 +38,28 @@ class Evidence(BaseModel):
     created_at: str = Field(default_factory=lambda: datetime.now().isoformat())
 
 
+class ReportItem(BaseModel):
+    title: str
+    detail: str = ""
+    source: str = ""
+    confidence: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DiagnosisReport(BaseModel):
+    title: str = "技术支持诊断报告"
+    conclusion: str = ""
+    status: str = ""
+    verified_evidence: list[ReportItem] = Field(default_factory=list)
+    historical_references: list[ReportItem] = Field(default_factory=list)
+    code_candidates: list[ReportItem] = Field(default_factory=list)
+    immediate_actions: list[str] = Field(default_factory=list)
+    verification_steps: list[str] = Field(default_factory=list)
+    long_term_fixes: list[str] = Field(default_factory=list)
+    evidence_gaps: list[str] = Field(default_factory=list)
+    required_inputs: list[str] = Field(default_factory=list)
+
+
 class ClueValue(BaseModel):
     value: str
     source: ClueSource = "rule"
@@ -134,6 +156,7 @@ class DiagnosisResponse(BaseModel):
     missing_slots: list[str] = Field(default_factory=list)
     next_actions: list[str] = Field(default_factory=list)
     deep_report_paths: list[str] = Field(default_factory=list)
+    report: DiagnosisReport | None = None
 
 
 class DiagnosisStreamEvent(BaseModel):

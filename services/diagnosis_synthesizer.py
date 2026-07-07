@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 
 from models.support_diagnosis_models import DiagnosisResponse, Evidence, InvestigationCase
+from services.diagnosis_report_builder import DiagnosisReportBuilder
 from services.evidence_bundle import EvidenceBundle, EvidenceBundleBuilder
 
 
@@ -14,7 +15,7 @@ class DiagnosisSynthesizer:
         summary = self._summary(case, bundle)
         next_actions = self._next_actions(case)
         stage = "need_more_info" if case.missing_slots and not real_types else "diagnosed"
-        return DiagnosisResponse(
+        response = DiagnosisResponse(
             case_id=case.case_id,
             summary=summary,
             confidence=confidence,
@@ -26,6 +27,11 @@ class DiagnosisSynthesizer:
             next_actions=next_actions,
             deep_report_paths=[],
         )
+        try:
+            response.report = DiagnosisReportBuilder().build(response)
+        except Exception:
+            response.report = None
+        return response
 
     def _confidence(self, bundle: EvidenceBundle) -> str:
         if bundle.diagnosis_level == "insufficient":

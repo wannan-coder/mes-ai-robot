@@ -14,6 +14,8 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         self.assertEqual("probable", response.diagnosis_level)
         self.assertIn("根因倾向", response.summary)
         self.assertNotIn("已确认根因", response.summary)
+        self.assertIsNotNone(response.report)
+        self.assertEqual("初步判断，待日志或数据库验证", response.report.status)
 
     def test_historical_and_graph_without_direct_evidence_is_medium(self):
         case = InvestigationCase(user_input="x", evidence=[
@@ -87,6 +89,8 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
 
         self.assertEqual("insufficient", response.diagnosis_level)
         self.assertEqual("low", response.confidence)
+        self.assertIsNotNone(response.report)
+        self.assertTrue(response.report.evidence_gaps)
 
 
 if __name__ == "__main__":

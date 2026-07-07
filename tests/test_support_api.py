@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from api.support import router
 from fastapi import FastAPI
-from models.support_diagnosis_models import DiagnosisResponse
+from models.support_diagnosis_models import DiagnosisReport, DiagnosisResponse
 
 
 class SupportApiTest(unittest.TestCase):
@@ -17,7 +17,13 @@ class SupportApiTest(unittest.TestCase):
         app.include_router(router)
 
         async def fake_diagnose(self, request):
-            return DiagnosisResponse(case_id="case-api", summary="ok", confidence="low", missing_slots=["time_window"])
+            return DiagnosisResponse(
+                case_id="case-api",
+                summary="ok",
+                confidence="low",
+                missing_slots=["time_window"],
+                report=DiagnosisReport(conclusion="ok", status="线索不足"),
+            )
 
         with patch("agents.support_diagnosis.SupportDiagnosisAgent.diagnose", fake_diagnose):
             response = TestClient(app).post("/api/support/diagnose", json={"message": "报错"})
@@ -26,6 +32,7 @@ class SupportApiTest(unittest.TestCase):
         self.assertEqual("case-api", data["case_id"])
         self.assertEqual("insufficient", data["diagnosis_level"])
         self.assertIn("time_window", data["missing_slots"])
+        self.assertEqual("ok", data["report"]["conclusion"])
 
     def test_diagnose_health_does_not_expose_secrets(self):
         app = FastAPI()
