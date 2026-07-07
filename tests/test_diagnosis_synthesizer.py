@@ -7,11 +7,13 @@ from services.diagnosis_synthesizer import DiagnosisSynthesizer
 
 
 class DiagnosisSynthesizerTest(unittest.TestCase):
-    def test_historical_case_alone_is_medium(self):
+    def test_historical_case_alone_is_probable(self):
         case = InvestigationCase(user_input="x", evidence=[Evidence(type="historical_case", source="DEN", summary="root")])
         response = DiagnosisSynthesizer().synthesize(case)
         self.assertEqual("medium", response.confidence)
-        self.assertEqual("root", response.summary)
+        self.assertEqual("probable", response.diagnosis_level)
+        self.assertIn("根因倾向", response.summary)
+        self.assertNotIn("已确认根因", response.summary)
 
     def test_historical_and_graph_without_direct_evidence_is_medium(self):
         case = InvestigationCase(user_input="x", evidence=[
@@ -20,6 +22,7 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         ])
         response = DiagnosisSynthesizer().synthesize(case)
         self.assertEqual("medium", response.confidence)
+        self.assertEqual("probable", response.diagnosis_level)
 
     def test_direct_evidence_with_graph_is_high(self):
         case = InvestigationCase(user_input="x", evidence=[
@@ -28,6 +31,7 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         ])
         response = DiagnosisSynthesizer().synthesize(case)
         self.assertEqual("high", response.confidence)
+        self.assertEqual("verified", response.diagnosis_level)
 
     def test_gap_becomes_next_action(self):
         case = InvestigationCase(user_input="x", evidence=[Evidence(type="gap", source="Houyi", summary="disabled")])
@@ -53,6 +57,36 @@ class DiagnosisSynthesizerTest(unittest.TestCase):
         response = DiagnosisSynthesizer().synthesize(case)
 
         self.assertIn("重新登录 Houyi CLI", " ".join(response.next_actions))
+
+    def test_graph_history_with_log_and_sql_gaps_is_probable_not_confirmed(self):
+        case = InvestigationCase(
+            user_input="今天上午 patientId:4 Data too long clinical_situation",
+            evidence=[
+                Evidence(type="historical_case", source="DEN-26993", summary="clinical_situation 字段容量不足"),
+                Evidence(type="graph", source="Graphify", summary="Graphify located 20 candidate modules"),
+                Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"}),
+                Evidence(type="gap", source="Houyi", summary="auth failed", content={"reason_code": "sql_auth_failed"}),
+            ],
+        )
+
+        response = DiagnosisSynthesizer().synthesize(case)
+
+        self.assertEqual("probable", response.diagnosis_level)
+        self.assertEqual("medium", response.confidence)
+        self.assertIn("根因倾向", response.summary)
+        self.assertIn("Houyi 登录态失效", response.summary)
+        self.assertNotIn("已确认根因", response.summary)
+
+    def test_only_gaps_is_insufficient(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"})],
+        )
+
+        response = DiagnosisSynthesizer().synthesize(case)
+
+        self.assertEqual("insufficient", response.diagnosis_level)
+        self.assertEqual("low", response.confidence)
 
 
 if __name__ == "__main__":

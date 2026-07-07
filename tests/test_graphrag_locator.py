@@ -26,12 +26,15 @@ class GraphRAGLocatorTest(unittest.IsolatedAsyncioTestCase):
         evidence = await GraphRAGLocator(FakeGraphifyTool()).locate(case)
         self.assertEqual("graph", evidence[0].type)
         self.assertIn("addVisitBraceOrder", evidence[0].supports)
+        self.assertTrue(evidence[0].content["candidate_only"])
+        self.assertEqual("graph_candidates_found", evidence[0].content["reason_code"])
 
     async def test_returns_gap_when_graph_missing(self):
         case = InvestigationCase(user_input="重启订单报错", entities={"field": "clinical_situation"})
         evidence = await GraphRAGLocator(BrokenGraphifyTool()).locate(case)
         self.assertEqual("gap", evidence[0].type)
         self.assertIn("not configured", evidence[0].summary)
+        self.assertEqual("graph_unavailable", evidence[0].content["reason_code"])
 
 
 if __name__ == "__main__":

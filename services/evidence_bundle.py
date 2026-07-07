@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from models.support_diagnosis_models import Evidence, InvestigationCase
+from models.support_diagnosis_models import DiagnosisLevel, Evidence, InvestigationCase
 from tools.sanitizer import sanitize_dict, sanitize_text
 
 
@@ -14,6 +14,8 @@ class EvidenceBundle(BaseModel):
     historical_evidence: list[Evidence] = Field(default_factory=list)
     gaps: list[Evidence] = Field(default_factory=list)
     guardrails: list[str] = Field(default_factory=list)
+    diagnosis_level: DiagnosisLevel = "insufficient"
+    evidence_grade_reasons: list[str] = Field(default_factory=list)
 
 
 class EvidenceBundleBuilder:
@@ -38,6 +40,7 @@ class EvidenceBundleBuilder:
                 historical.append(item)
             else:
                 verified.append(item)
+        diagnosis_level, reasons = self._diagnosis_grade(verified, historical, gaps)
         return EvidenceBundle(
             current_case={
                 "case_id": case.case_id,
@@ -52,7 +55,62 @@ class EvidenceBundleBuilder:
             historical_evidence=historical,
             gaps=gaps,
             guardrails=list(self.DEFAULT_GUARDRAILS),
+            diagnosis_level=diagnosis_level,
+            evidence_grade_reasons=reasons,
         )
+
+    def _diagnosis_grade(
+        self,
+        verified: list[Evidence],
+        historical: list[Evidence],
+        gaps: list[Evidence],
+    ) -> tuple[DiagnosisLevel, list[str]]:
+        reasons = self._grade_reasons(verified, historical, gaps)
+        has_direct_success = any(
+            item.type in {"log", "sql"} and self._is_success_evidence(item)
+            for item in verified
+        )
+        has_graph = any(item.type == "graph" for item in verified)
+        if has_direct_success and (has_graph or any(item.type == "sql" for item in verified)):
+            return "verified", reasons
+        if has_direct_success and not gaps:
+            return "verified", reasons
+        if has_graph or historical:
+            return "probable", reasons
+        return "insufficient", reasons
+
+    def _is_success_evidence(self, item: Evidence) -> bool:
+        reason_code = str(item.content.get("reason_code") or "")
+        if item.type == "log":
+            return reason_code in {"", "log_success"}
+        if item.type == "sql":
+            return reason_code in {"", "sql_success"}
+        return False
+
+    def _grade_reasons(
+        self,
+        verified: list[Evidence],
+        historical: list[Evidence],
+        gaps: list[Evidence],
+    ) -> list[str]:
+        reasons: list[str] = []
+        for item in verified:
+            reason_code = item.content.get("reason_code")
+            if reason_code:
+                reasons.append(str(reason_code))
+            elif item.type == "graph":
+                reasons.append("graph_candidates_found")
+            elif item.type == "log":
+                reasons.append("log_success")
+            elif item.type == "sql":
+                reasons.append("sql_success")
+            else:
+                reasons.append(f"{item.type}_evidence")
+        if historical:
+            reasons.append("historical_case_matched")
+        for item in gaps:
+            reasons.append(str(item.content.get("reason_code") or f"{item.source.lower()}_gap"))
+        return list(dict.fromkeys(reasons))
 
     def _authoritative_entities(self, case: InvestigationCase) -> dict[str, Any]:
         entities = dict(case.entities)

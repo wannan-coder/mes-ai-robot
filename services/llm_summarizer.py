@@ -75,6 +75,8 @@ class EvidenceLlmSummarizer:
     def _compact_bundle(self, bundle: EvidenceBundle) -> dict[str, Any]:
         return sanitize_dict({
             "current_case": bundle.current_case,
+            "diagnosis_level": bundle.diagnosis_level,
+            "evidence_grade_reasons": list(bundle.evidence_grade_reasons),
             "verified_types": [item.type for item in bundle.verified_evidence],
             "historical_count": len(bundle.historical_evidence),
             "gap_reason_codes": [item.content.get("reason_code") for item in bundle.gaps if item.content.get("reason_code")],

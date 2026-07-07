@@ -34,6 +34,53 @@ class EvidenceBundleTest(unittest.TestCase):
         self.assertEqual(["ares-api"], bundle.current_case["authoritative_entities"]["service_candidates"])
         self.assertEqual("generateRegisterNo", bundle.current_case["normalized_clues"]["api_names"][0]["value"])
         self.assertIn("current_case.authoritative_entities", bundle.guardrails[0])
+        self.assertEqual("verified", bundle.diagnosis_level)
+        self.assertIn("sql_success", bundle.evidence_grade_reasons)
+        self.assertIn("historical_case_matched", bundle.evidence_grade_reasons)
+        self.assertIn("log_no_hits", bundle.evidence_grade_reasons)
+
+    def test_historical_only_is_probable(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[Evidence(type="historical_case", source="DEN", summary="similar")],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("probable", bundle.diagnosis_level)
+        self.assertIn("historical_case_matched", bundle.evidence_grade_reasons)
+
+    def test_only_gaps_is_insufficient(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[
+                Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"}),
+                Evidence(type="gap", source="Houyi", summary="auth failed", content={"reason_code": "sql_auth_failed"}),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("insufficient", bundle.diagnosis_level)
+        self.assertIn("log_no_hits", bundle.evidence_grade_reasons)
+        self.assertIn("sql_auth_failed", bundle.evidence_grade_reasons)
+
+    def test_graph_history_with_tool_gaps_is_probable_not_verified(self):
+        case = InvestigationCase(
+            user_input="x",
+            evidence=[
+                Evidence(type="graph", source="Graphify", summary="candidate"),
+                Evidence(type="historical_case", source="DEN", summary="similar"),
+                Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"}),
+                Evidence(type="gap", source="Houyi", summary="auth failed", content={"reason_code": "sql_auth_failed"}),
+            ],
+        )
+
+        bundle = EvidenceBundleBuilder().build(case)
+
+        self.assertEqual("probable", bundle.diagnosis_level)
+        self.assertIn("graph_candidates_found", bundle.evidence_grade_reasons)
+        self.assertIn("historical_case_matched", bundle.evidence_grade_reasons)
 
 
 if __name__ == "__main__":

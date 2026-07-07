@@ -54,6 +54,8 @@ class EvidenceLlmSummarizerTest(unittest.IsolatedAsyncioTestCase):
         prompt_text = str(client.messages)
         self.assertIn("historical_only", prompt_text)
         self.assertIn("historical_evidence", prompt_text)
+        self.assertIn("diagnosis_level", prompt_text)
+        self.assertIn("probable", prompt_text)
         self.assertNotIn("patientId:1", prompt_text)
         self.assertIn("历史业务ID已脱敏", prompt_text)
         self.assertIn("不得声称日志已验证", prompt_text)
@@ -76,6 +78,27 @@ class EvidenceLlmSummarizerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("log_no_hits", prompt_text)
         self.assertIn("sql_template_not_applicable", prompt_text)
         self.assertIn("不能写成“日志未命中”", prompt_text)
+        self.assertIn("evidence_grade_reasons", prompt_text)
+        self.assertIn("insufficient", prompt_text)
+
+    async def test_probable_prompt_forbids_confirmed_root_cause(self):
+        client = FakeChatClient()
+        case = InvestigationCase(
+            user_input="今天上午 patientId:4 Data too long clinical_situation",
+            evidence=[
+                Evidence(type="graph", source="Graphify", summary="candidate"),
+                Evidence(type="historical_case", source="DEN-26993", summary="similar"),
+                Evidence(type="gap", source="LogSearch", summary="no hits", content={"reason_code": "log_no_hits"}),
+                Evidence(type="gap", source="Houyi", summary="auth failed", content={"reason_code": "sql_auth_failed"}),
+            ],
+        )
+
+        await EvidenceLlmSummarizer(client=client).summarize(case)
+
+        prompt_text = str(client.messages)
+        self.assertIn("probable", prompt_text)
+        self.assertIn("sql_auth_failed", prompt_text)
+        self.assertIn("禁止使用“已确认根因”", prompt_text)
 
 
 if __name__ == "__main__":

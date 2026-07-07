@@ -11,16 +11,16 @@ class GraphRAGLocator:
     async def locate(self, case: InvestigationCase) -> list[Evidence]:
         keywords = self._keywords(case)
         if not keywords:
-            return [Evidence(type="gap", source="GraphRAG", summary="No graph query keywords extracted", confidence=0.0)]
+            return [Evidence(type="gap", source="GraphRAG", summary="No graph query keywords extracted", content={"reason_code": "graph_no_keywords"}, confidence=0.0)]
         try:
             modules = await self.graphify_tool.find_related_modules(keywords)
         except FileNotFoundError as exc:
-            return [Evidence(type="gap", source="Graphify", summary="Graphify graph not configured", content={"error": str(exc)}, confidence=0.0)]
+            return [Evidence(type="gap", source="Graphify", summary="Graphify graph not configured", content={"reason_code": "graph_unavailable", "error": str(exc)}, confidence=0.0)]
         except Exception as exc:
-            return [Evidence(type="gap", source="Graphify", summary="Graphify query failed", content={"error": str(exc)}, confidence=0.0)]
+            return [Evidence(type="gap", source="Graphify", summary="Graphify query failed", content={"reason_code": "graph_query_failed", "error": str(exc)}, confidence=0.0)]
 
         if not modules:
-            return [Evidence(type="gap", source="Graphify", summary="No graph candidates found", content={"keywords": keywords}, confidence=0.0)]
+            return [Evidence(type="gap", source="Graphify", summary="No graph candidates found", content={"reason_code": "graph_no_candidates", "keywords": keywords}, confidence=0.0)]
 
         source_files = []
         neighbors = []
@@ -36,6 +36,8 @@ class GraphRAGLocator:
             source="Graphify",
             summary=f"Graphify located {len(modules)} candidate modules",
             content={
+                "reason_code": "graph_candidates_found",
+                "candidate_only": True,
                 "keywords": keywords,
                 "modules": modules[:20],
                 "neighbors": neighbors[:30],

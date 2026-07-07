@@ -181,7 +181,12 @@ class DiagnosisRuntimeGraph:
         elif step == "synthesize":
             response = state.get("final_response")
             message = "诊断结论生成完成"
-            data = {"case_id": response.case_id, "confidence": response.confidence} if response else {}
+            data = {
+                "case_id": response.case_id,
+                "confidence": response.confidence,
+                "diagnosis_level": response.diagnosis_level,
+                "evidence_grade": response.evidence_grade,
+            } if response else {}
         elif step == "evidence_persist":
             message = "证据保存完成"
         return DiagnosisStreamEvent(event="step", step=step, title=title, status=status, message=message, data=data)

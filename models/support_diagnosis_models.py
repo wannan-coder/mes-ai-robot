@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 EvidenceType = Literal["historical_case", "graph", "code", "log", "sql", "jira", "gap"]
 Confidence = Literal["low", "medium", "high"]
+DiagnosisLevel = Literal["verified", "probable", "insufficient"]
 ClueSource = Literal["rule", "llm", "user", "log", "sql", "knowledge"]
 ClueConfidence = Literal["low", "medium", "high"]
 
@@ -115,6 +116,8 @@ class DiagnosisResponse(BaseModel):
     case_id: str
     summary: str
     confidence: Confidence = "low"
+    diagnosis_level: DiagnosisLevel = "insufficient"
+    evidence_grade: str = ""
     stage: str = "diagnosed"
     evidence: list[Evidence] = Field(default_factory=list)
     missing_slots: list[str] = Field(default_factory=list)

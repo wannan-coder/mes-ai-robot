@@ -24,6 +24,7 @@ class SupportApiTest(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         data = response.json()
         self.assertEqual("case-api", data["case_id"])
+        self.assertEqual("insufficient", data["diagnosis_level"])
         self.assertIn("time_window", data["missing_slots"])
 
     def test_diagnose_health_does_not_expose_secrets(self):

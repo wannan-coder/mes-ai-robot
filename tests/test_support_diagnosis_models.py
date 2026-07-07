@@ -36,6 +36,19 @@ class SupportDiagnosisModelsTest(unittest.TestCase):
         dumped = response.model_dump()
         self.assertEqual("gap", dumped["evidence"][0]["type"])
         self.assertIn("time_window", dumped["missing_slots"])
+        self.assertEqual("insufficient", dumped["diagnosis_level"])
+        self.assertEqual("", dumped["evidence_grade"])
+
+    def test_response_accepts_diagnosis_level(self):
+        response = DiagnosisResponse(
+            case_id="case-1",
+            summary="s",
+            diagnosis_level="verified",
+            evidence_grade="sql_success",
+        )
+
+        self.assertEqual("verified", response.diagnosis_level)
+        self.assertEqual("sql_success", response.evidence_grade)
 
     def test_case_serializes_structured_clues_without_breaking_entities(self):
         case = InvestigationCase(

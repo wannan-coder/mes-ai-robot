@@ -14,7 +14,7 @@ class FakeStreamRuntime:
     async def run_stream(self, request):
         yield DiagnosisStreamEvent(event="started", title="开始诊断", status="running", message="start")
         yield DiagnosisStreamEvent(event="step", step="case_build", title="线索抽取", status="done", message="done")
-        yield DiagnosisStreamEvent(event="final", title="诊断完成", status="done", data={"case_id": "case-stream", "summary": "ok"})
+        yield DiagnosisStreamEvent(event="final", title="诊断完成", status="done", data={"case_id": "case-stream", "summary": "ok", "diagnosis_level": "probable"})
 
 
 class ErrorStreamRuntime:
@@ -45,6 +45,7 @@ class SupportDiagnosisStreamTest(unittest.TestCase):
         self.assertIn("event: step", response.text)
         self.assertIn("event: final", response.text)
         self.assertIn("case-stream", response.text)
+        self.assertIn("diagnosis_level", response.text)
 
     def test_stream_endpoint_can_return_error_event(self):
         with patch("api.support.DiagnosisRuntimeGraph", return_value=ErrorStreamRuntime()):

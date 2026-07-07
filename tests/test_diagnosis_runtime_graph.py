@@ -54,6 +54,16 @@ class SpyHouyiVerifier:
         return Evidence(type="sql", source="Houyi", summary="verified")
 
 
+class AuthFailedHouyiVerifier:
+    async def execute_template(self, template_name, params, allow_sql=False):
+        return Evidence(
+            type="gap",
+            source="Houyi",
+            summary="Houyi SQL execution failed",
+            content={"reason_code": "sql_auth_failed", "error": "not authenticated"},
+        )
+
+
 class BrokenStore(DiagnosisStore):
     def __init__(self):
         pass
@@ -103,6 +113,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         ))
 
         self.assertEqual("medium", response.confidence)
+        self.assertEqual("probable", response.diagnosis_level)
         self.assertFalse(log.called)
         self.assertFalse(houyi.called)
 
@@ -117,6 +128,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(log.called)
         self.assertTrue(any(item.type == "log" for item in response.evidence))
+        self.assertIn(response.diagnosis_level, {"verified", "probable"})
 
     async def test_persist_failure_returns_gap_not_exception(self):
         runtime = self._runtime(diagnosis_store=BrokenStore())
@@ -194,8 +206,27 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("4", saved["entities"]["patient_id"])
             self.assertNotIn("trace_id", saved["entities"])
             self.assertNotIn("当前 patientId:1", response.summary)
+            self.assertEqual("verified", response.diagnosis_level)
             self.assertTrue(any(item.content.get("reason_code") == "log_no_hits" for item in response.evidence if item.source == "LogSearch"))
             self.assertIn("重新检索日志", " ".join(response.next_actions))
+
+    async def test_lsmes_663_tool_gaps_keep_result_probable(self):
+        runtime = self._runtime(log_search_node=NoHitLogNode(), houyi_verifier=AuthFailedHouyiVerifier())
+
+        response = await runtime.run(SupportDiagnosisRequest(
+            message="今天上午 patientId:4 提交订单报错，提示 Data too long for column clinical_situation",
+            options={"allow_log_search": True, "allow_sql": True},
+        ))
+
+        self.assertEqual("probable", response.diagnosis_level)
+        self.assertEqual("medium", response.confidence)
+        self.assertIn("根因倾向", response.summary)
+        self.assertNotIn("已确认根因", response.summary)
+        self.assertTrue(any(item.content.get("reason_code") == "log_no_hits" for item in response.evidence if item.source == "LogSearch"))
+        self.assertTrue(any(item.content.get("reason_code") == "sql_auth_failed" for item in response.evidence if item.source == "Houyi"))
+        actions = " ".join(response.next_actions)
+        self.assertIn("重新登录 Houyi CLI", actions)
+        self.assertIn("重新检索日志", actions)
 
     async def test_patient_field_uses_houyi_field_length_template(self):
         houyi = SpyHouyiVerifier()
@@ -237,6 +268,7 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(item.event == "step" and item.step == "log_search" for item in events))
         self.assertEqual("final", events[-1].event)
         self.assertIn("case_id", events[-1].data)
+        self.assertIn("diagnosis_level", events[-1].data)
 
     async def test_stream_gap_steps_do_not_stop_final(self):
         runtime = self._runtime(log_search_node=NoHitLogNode())
@@ -251,6 +283,8 @@ class DiagnosisRuntimeGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("log_no_hits", log_done.data["reason_code"])
         self.assertEqual("sql_template_not_applicable", houyi_done.data["reason_code"])
         self.assertEqual("final", events[-1].event)
+        synth_done = [item for item in events if item.step == "synthesize" and item.status == "done"][-1]
+        self.assertIn("diagnosis_level", synth_done.data)
 
     async def test_stream_sparse_message_still_returns_final(self):
         runtime = self._runtime()
