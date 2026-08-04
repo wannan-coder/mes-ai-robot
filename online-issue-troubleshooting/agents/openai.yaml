@@ -1,0 +1,3 @@
+display_name: 线上问题排查
+short_description: 结合日志平台、后羿只读查询脚本和本地代码工作空间做悦见线上问题排查
+default_prompt: 根据 Jira 中的报错时间、业务标识和服务关键词，先定位代码入口，再用 scripts/houyi_query.py 查询悦见-生产-MES及数据中心 / prod_acedental_v3，补充日志检索，并输出三份结构化排查文档。
