@@ -173,9 +173,11 @@ python -m unittest tests.test_support_diagnosis_hardening
 python -m unittest tests.test_support_diagnosis_production_hardening
 ```
 
-## 后续演进
+## 后续进化演进
 
 - 将 `static/index.html` 改造为诊断专用工作台，直接调用 `/api/support/diagnose`。
 - 增加 `case_id/session_id`，支持多轮补充线索后合并到同一个诊断 case。
 - 接入真实日志平台 adapter 或日志 MCP adapter。
 - 增加 Markdown、Jira、triage 报告批量 ingest 流程。
+
+
